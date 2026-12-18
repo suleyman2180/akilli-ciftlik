@@ -15,7 +15,7 @@ Mevcut Çınar Akıllı Çiftlik prototipi üzerine kurulmuş; hayvancılık, bi
 
 1. **Hızlı Başlangıç (PHP Yerleşik Sunucu ile):**
    ```bash
-   cd "/home/serdar/Masaüstü/akilli-ciftlik"
+   cd "/home/user/Masaüstü/akilli-ciftlik"
    php -S 127.0.0.1:8080
    ```
    Tarayıcıda `http://127.0.0.1:8080` adresini açın.

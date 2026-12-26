@@ -21,6 +21,7 @@
     api.updateQueueBadge();
     bindStaticEvents();
     document.addEventListener('submit', event => {
+      if (event.target.id==='recordForm' && event.target.querySelector('#parcelMode')) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       ui.toast('Örnek verilerle çalışıyorsunuz. Kayıt ve gönderim kapalı.');
@@ -678,7 +679,7 @@
       if (!q || !state) { box.classList.add('hidden'); return; }
       const hits = [
         ...(state.animals || []).filter(a => `${a.name} ${a.tag_id} ${a.breed}`.toLocaleLowerCase('tr').includes(q)).map(a => ({ title: `${a.name} (${a.tag_id})`, sub: 'Hayvanlar', page: 'animals' })),
-        ...(state.fields || []).filter(f => `${f.name} ${f.city}`.toLocaleLowerCase('tr').includes(q)).map(f => ({ title: f.name, sub: 'Arazi ve Harita', page: 'fields' })),
+        ...(state.fields || []).filter(f => `${f.name} ${f.city||""} ${f.district||""} ${f.neighborhood||""} ${f.block_no||""}/${f.parcel_no||""}`.toLocaleLowerCase('tr').includes(q)).map(f => ({ title: f.name, sub: 'Arazi ve Harita', page: 'fields' })),
         ...(state.orders || []).filter(o => `${o.customer_name} ${o.item_summary}`.toLocaleLowerCase('tr').includes(q)).map(o => ({ title: `${o.customer_name} - ${o.item_summary}`, sub: 'Siparişler', page: 'orders' })),
         ...(state.tasks || []).filter(t => t.title.toLocaleLowerCase('tr').includes(q)).map(t => ({ title: t.title, sub: 'Görevler', page: 'employees' })),
       ].slice(0, 8);

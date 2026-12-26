@@ -20,6 +20,17 @@
     $('#today').textContent = new Intl.DateTimeFormat('tr-TR', { dateStyle: 'medium' }).format(new Date());
     api.updateQueueBadge();
     bindStaticEvents();
+    document.addEventListener('submit', event => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      ui.toast('Örnek verilerle çalışıyorsunuz. Kayıt ve gönderim kapalı.');
+    }, true);
+    new MutationObserver(() => {
+      document.querySelectorAll('input[type=password]:enabled').forEach(input => {
+        input.disabled = true;
+        input.placeholder = 'Demo modunda kapalı';
+      });
+    }).observe(document.body, {subtree:true,childList:true});
     window.CinarIcons.refresh();
 
     try {
@@ -30,7 +41,7 @@
         return;
       }
       applyUser(sess.user);
-      await migrateLegacyLocalStorageIfNeeded();
+      
       await loadBootstrap();
     } catch (err) {
       // Çevrimdışı ise IndexedDB önbelleğinden yükle
@@ -589,7 +600,7 @@
         const res = await api.request('auth/login', { method: 'POST', bodyObj: body, skipQueue: true });
         api.setCsrf(res.csrf_token || '');
         applyUser(res.user);
-        await migrateLegacyLocalStorageIfNeeded();
+        
         await loadBootstrap();
       } catch (err) {
         errEl.textContent = err.message || 'Giriş başarısız';

@@ -1,6 +1,0 @@
-.env
-storage/
-uploads/
-*.log
-.DS_Store
-node_modules/

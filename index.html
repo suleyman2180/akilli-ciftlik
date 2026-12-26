@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#173b29">
-  <title>Güven Kasap | Akıllı Çiftlik Yönetim Platformu</title>
+  <title>Ova Demo • Güven Kasap | Akıllı Çiftlik Yönetim Platformu</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
@@ -18,7 +18,11 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
   <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js" crossorigin="" defer></script>
   <link rel="stylesheet" href="assets/css/agenda.css">
-</head>
+<style>
+#logoutBtn{display:none!important}
+#dashboardPage .bento-greet:before{content:'OVA  /  ÖRNEK VERİ • SALT OKUNUR';font:700 11px sans-serif;letter-spacing:1px;color:#def69c}
+@media(max-width:600px){.topbar #activeFarmCrumb,.topbar .breadcrumb{display:none!important}}
+</style></head>
 <body>
 
 <div id="authScreen" class="auth-screen hidden">
@@ -138,7 +142,7 @@
         </div>
         <button type="button" class="sync-pill" id="offlineQueueBtn" title="Çevrimdışı Senkronizasyon Kuyruğu">
           <span class="sync-dot" id="networkDot"></span>
-          <span id="networkStatusText">Çevrimiçi</span>
+          <span id="networkStatusText">Demo</span>
           <span class="queue-badge hidden" id="queueCountBadge">0</span>
         </button>
         <button type="button" class="icon-btn" id="notifTopBtn" data-page="notifications" title="Bildirimler" aria-label="Bildirimler">

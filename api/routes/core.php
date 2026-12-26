@@ -177,6 +177,28 @@ if (preg_match('#^farms/(\d+)$#', $route, $m)) {
 if ($route === 'fields' && $method === 'GET') {
     Security::jsonResponse(['ok' => true, 'items' => $db->all('fields', ['farm_id' => $farmId])]);
 }
+function fieldParcelValues(array $record): array
+{
+    $result = [];
+    foreach (['city'=>100, 'district'=>100, 'neighborhood'=>120, 'block_no'=>12, 'parcel_no'=>12] as $key=>$limit) {
+        $raw = $record[$key] ?? '';
+        if (!is_scalar($raw) || mb_strlen(trim((string)$raw)) > $limit) {
+            Security::errorResponse('Adres veya parsel bilgisi geçersiz.');
+        }
+        $result[$key] = Security::cleanString($raw, $limit);
+    }
+    if ($result['block_no'] !== '' || $result['parcel_no'] !== '') {
+        if (!preg_match('/^[0-9]{1,12}$/D', $result['block_no']) ||
+            !preg_match('/^[0-9]{1,12}$/D', $result['parcel_no']) || (int)$result['parcel_no'] === 0) {
+            Security::errorResponse('Ada ve parsel numaralarını birlikte girin. Parsel sıfır olamaz.');
+        }
+        foreach (['city','district','neighborhood'] as $key) {
+            if ($result[$key] === '') Security::errorResponse('İl, ilçe ve mahalle veya köy zorunludur.');
+        }
+    }
+    return $result;
+}
+
 if ($route === 'fields' && $method === 'POST') {
     Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
     $b = Security::readJsonBody();
@@ -186,21 +208,18 @@ if ($route === 'fields' && $method === 'POST') {
     }
     $dekar = max(0, (float)($b['area_dekar'] ?? 0));
     $hectare = isset($b['area_hectare']) && (float)$b['area_hectare'] > 0 ? (float)$b['area_hectare'] : round($dekar / 10, 4);
-    $item = $db->insert('fields', [
+    $item = $db->insert('fields', fieldParcelValues($b) + [
         'farm_id' => $farmId,
         'name' => $name,
         'field_type' => Security::cleanString($b['field_type'] ?? 'tarla', 30),
         'address' => Security::cleanString($b['address'] ?? '', 400),
-        'city' => Security::cleanString($b['city'] ?? '', 100),
-        'district' => Security::cleanString($b['district'] ?? '', 100),
-        'neighborhood' => Security::cleanString($b['neighborhood'] ?? '', 120),
         'latitude' => isset($b['latitude']) && $b['latitude'] !== '' ? (float)$b['latitude'] : null,
         'longitude' => isset($b['longitude']) && $b['longitude'] !== '' ? (float)$b['longitude'] : null,
         'area_dekar' => $dekar,
         'area_hectare' => $hectare,
         'soil_type' => Security::cleanString($b['soil_type'] ?? '', 120),
         'soil_properties' => Security::cleanString($b['soil_properties'] ?? '', 1000),
-        'polygon_geojson' => isset($b['polygon_geojson']) ? (is_string($b['polygon_geojson']) ? $b['polygon_geojson'] : json_encode($b['polygon_geojson'])) : null,
+        'polygon_geojson' => !empty($b['polygon_geojson']) ? (is_string($b['polygon_geojson']) ? $b['polygon_geojson'] : json_encode($b['polygon_geojson'])) : null,
         'notes' => Security::cleanString($b['notes'] ?? '', 1000),
     ]);
     $db->audit($farmId, (int)$currentUser['id'], 'create', 'fields', $item['id']);
@@ -208,7 +227,7 @@ if ($route === 'fields' && $method === 'POST') {
 }
 if (preg_match('#^fields/(\d+)$#', $route, $m)) {
     $id = (int)$m[1];
-    assertFarmRecord($db, 'fields', $id, $farmId);
+    $existingField = assertFarmRecord($db, 'fields', $id, $farmId);
     if ($method === 'PUT' || $method === 'PATCH') {
         Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
         $b = Security::readJsonBody();
@@ -218,6 +237,10 @@ if (preg_match('#^fields/(\d+)$#', $route, $m)) {
             'soil_type', 'soil_properties', 'polygon_geojson', 'notes',
         ];
         $upd = array_intersect_key($b, array_flip($allowed));
+        $upd = fieldParcelValues($b + $existingField) + $upd;
+        foreach (['latitude','longitude','polygon_geojson'] as $key) {
+            if (($upd[$key] ?? null) === '') $upd[$key] = null;
+        }
         if (isset($upd['name'])) {
             $upd['name'] = Security::cleanString($upd['name'], 180);
             if ($upd['name'] === '') {

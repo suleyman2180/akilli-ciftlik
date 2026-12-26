@@ -1,0 +1,3 @@
+ALTER TABLE fields
+  ADD COLUMN block_no VARCHAR(12) NULL,
+  ADD COLUMN parcel_no VARCHAR(12) NULL;

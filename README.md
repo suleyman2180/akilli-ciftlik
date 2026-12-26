@@ -44,3 +44,8 @@ Mevcut Çınar Akıllı Çiftlik prototipi üzerine kurulmuş; hayvancılık, bi
 - **AI API:** API anahtarınızı kesinlikle frontend koduna yazmayın. `.env` dosyasında (`AI_API_URL`, `AI_MODEL`, `AI_API_KEY`) veya uygulama içinden **Ayarlar > API Bağlantı Yapılandırması** ekranından kaydedin. Anahtar yalnızca sunucu tarafında saklanır. API yapılandırılmamışsa uygulama normal çalışmaya devam eder ve AI ekranında bilgilendirici durum mesajı gösterilir.
 - **Hava Durumu:** Varsayılan olarak anahtarsız **Open-Meteo** kullanılır ve işletme/arazi koordinatları üzerinden 7 günlük tahmin ile don/şiddetli yağış uyarıları çekilir. Ayarlar'dan **OpenWeatherMap** seçilebilir.
 - **Harita:** Ayarlar'dan OpenStreetMap (Standart) veya Esri World Imagery (Uydu) seçilebilir; harita üzerinden de katman değiştirilebilir.
+
+## Ada ve parsel kaydı
+
+Mevcut MySQL veya MariaDB kurulumlarında güncellemeden önce `php database/migrate.php` çalıştırın. JSON için ek işlem gerekmez.
+Arazi ve Harita bölümünde **Ada / Parsel ile ekle** seçeneğini kullanın. İl, ilçe, mahalle veya köy ile numaraları girin. Adasız parseller için ada 0 olabilir. TKGM bağlantısı resmî sorgu sayfasını açar. Otomatik sorgu yapılmaz. İsteğe bağlı tek parsel WGS84 GeoJSON içe aktarımı alanı yaklaşık hesaplar. Kayıttan önce tapudaki alanı kontrol edin.

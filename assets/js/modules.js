@@ -197,6 +197,12 @@ window.CinarModules = (() => {
       const expBtn = document.createElement('button');
       expBtn.type = 'button';
       expBtn.className = 'btn-outline extra-head-btn';
+      const parcelBtn = document.createElement('button');
+      parcelBtn.type = 'button';
+      parcelBtn.className = 'btn-outline extra-head-btn';
+      parcelBtn.textContent = 'Ada / Parsel ile ekle';
+      parcelBtn.onclick = () => openFieldModal({parcelMode:true},reload);
+      headActions.prepend(parcelBtn);
       expBtn.textContent = 'GeoJSON Dışa Aktar';
       expBtn.onclick = () => window.CinarMap.exportGeoJson(rows);
       headActions.prepend(expBtn);
@@ -231,6 +237,7 @@ window.CinarModules = (() => {
           { label: 'Arazi Adı', render: r => `<strong>${esc(r.name)}</strong>` },
           { label: 'Tür', render: r => statusBadge(r.field_type) },
           { label: 'İl / İlçe', render: r => esc([r.city, r.district].filter(Boolean).join(' / ') || '—') },
+          { label: 'Ada / Parsel', render: r => r.parcel_no ? esc(r.neighborhood+' · '+r.block_no+'/'+r.parcel_no) : '—' },
           { label: 'Büyüklük', render: r => `${Number(r.area_dekar || 0)} da (${Number(r.area_hectare || 0)} ha)` },
           { label: 'Toprak', key: 'soil_type' },
           { label: 'İşlem', render: r => `<div class="row-actions">
@@ -1189,6 +1196,7 @@ window.CinarModules = (() => {
       : '';
     openFormDialog({
       kicker: 'ARAZİ',
+      onMount: window.CinarParcel.mount,
       title: isEdit ? 'Araziyi Düzenle' : 'Yeni Arazi Kaydı',
       fieldsHtml: `<div class="form-grid-2">
         ${renderField({ name: 'name', label: 'Arazi Adı', value: prefill?.name || '', required: true })}
@@ -1197,16 +1205,37 @@ window.CinarModules = (() => {
         ${renderField({ name: 'soil_type', label: 'Toprak Türü', value: prefill?.soil_type || '', placeholder: 'Örn: Tınlı, Killi' })}
         ${renderField({ name: 'city', label: 'İl', value: prefill?.city || '' })}
         ${renderField({ name: 'district', label: 'İlçe', value: prefill?.district || '' })}
+        ${renderField({name:'neighborhood',label:'Mahalle / Köy',value:prefill?.neighborhood || '',full:true})}
+        <section style="grid-column:1/-1;border:1px solid var(--border);border-radius:14px;padding:14px;background:var(--surface-2)">
+          <label style="display:flex;gap:9px;align-items:center;font-weight:700;cursor:pointer">
+            <input id="parcelMode" type="checkbox" style="width:18px;height:18px;accent-color:#176349" ${prefill?.parcelMode || prefill?.parcel_no ? 'checked':''}>
+            Ada / parsel ile kaydet
+          </label>
+          <div id="parcelGroup" hidden>
+            <div class="form-grid-2" style="margin-top:14px">
+              ${renderField({name:'block_no',label:'Ada no',value:prefill?.block_no ?? '',placeholder:'Örn. 125'})}
+              ${renderField({name:'parcel_no',label:'Parsel no',value:prefill?.parcel_no ?? '',placeholder:'Örn. 8'})}
+            </div>
+            <p style="font-size:13px;line-height:1.5">İl, ilçe ve mahalleyi doldurun. Ada yoksa 0 yazın. Arazi adı boşsa otomatik oluşturulur.</p>
+            <a href="https://parselsorgu.tkgm.gov.tr/" target="_blank" rel="noopener noreferrer" class="text-link">TKGM Parsel Sorgu ↗</a>
+            <div class="field" style="margin:14px 0 6px"><label for="parcelBoundary">Parsel sınırı · GeoJSON (isteğe bağlı)</label>
+              <input type="file" id="parcelBoundary" accept=".geojson,.json" style="max-width:100%">
+            </div>
+            <small id="parcelHint" role="status">Numaralar otomatik sorgulanmaz. Sınır dosyası, mevcut çizimin ve alanın yerini alır.</small>
+            ${api.demoFields ? '<p>Demo kaydı yalnızca bu sayfa yenilenene kadar tutulur.</p>' : ''}
+          </div>
+        </section>
         ${renderField({ name: 'latitude', label: 'Enlem', type: 'number', value: prefill?.latitude ?? '' })}
         ${renderField({ name: 'longitude', label: 'Boylam', type: 'number', value: prefill?.longitude ?? '' })}
         <input type="hidden" name="polygon_geojson" value="${esc(polyVal)}">
         ${renderField({ name: 'notes', label: 'Notlar', type: 'textarea', value: prefill?.notes || '', full: true })}
       </div>`,
-      onSubmit: async (fd) => {
+      onSubmit: async (fd, form) => {
         const body = Object.fromEntries(fd.entries());
+        window.CinarParcel.prepare(body,form);
         if (isEdit) await api.request(`fields/${prefill.id}`, { method: 'PUT', bodyObj: body });
         else await api.request('fields', { method: 'POST', bodyObj: body });
-        toast('Arazi kaydedildi.');
+        toast(api.demoFields ? 'Arazi geçici olarak eklendi. Yenileyince silinir.' : 'Arazi kaydedildi.');
         reload();
       }
     });
@@ -1226,6 +1255,8 @@ window.CinarModules = (() => {
       title: f.name,
       bodyHtml: `
         <div class="kv-grid" style="margin-bottom:14px">
+          <div class="kv-item"><small>Konum</small><strong>${esc([f.city,f.district,f.neighborhood].filter(Boolean).join(' / ')||'—')}</strong></div>
+          <div class="kv-item"><small>Ada / Parsel</small><strong>${f.parcel_no ? esc(f.block_no+'/'+f.parcel_no) : '—'}</strong></div>
           <div class="kv-item"><small>Tür</small><strong>${esc(f.field_type)}</strong></div>
           <div class="kv-item"><small>Büyüklük</small><strong>${f.area_dekar} da (${f.area_hectare} ha)</strong></div>
           <div class="kv-item"><small>Gelir / Gider</small><strong>${money(sum.total_income)} / ${money(sum.total_cost)}</strong></div>

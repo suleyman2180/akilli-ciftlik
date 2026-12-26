@@ -91,13 +91,13 @@ window.CinarMap = (() => {
         try {
           const geo = typeof f.polygon_geojson === 'string' ? JSON.parse(f.polygon_geojson) : f.polygon_geojson;
           const layer = L.geoJSON(geo, { style: { color, weight: 2, fillOpacity: 0.25 } }).addTo(targetGroup);
-          layer.bindTooltip(`${window.CinarUI.esc(f.name)} (${f.area_dekar} da)`);
+          layer.bindTooltip(`${window.CinarUI.esc(f.name)}${f.parcel_no ? " · "+window.CinarUI.esc(f.block_no+"/"+f.parcel_no) : ""} (${f.area_dekar} da)`);
           layer.on('click', () => onFieldClick && onFieldClick(f));
           bounds.push(layer.getBounds());
         } catch (_) {}
       } else if (f.latitude && f.longitude) {
         const m = L.circleMarker([Number(f.latitude), Number(f.longitude)], { radius: 9, color, fillOpacity: 0.7 }).addTo(targetGroup);
-        m.bindTooltip(`${window.CinarUI.esc(f.name)} (${f.area_dekar} da)`);
+        m.bindTooltip(`${window.CinarUI.esc(f.name)}${f.parcel_no ? " · "+window.CinarUI.esc(f.block_no+"/"+f.parcel_no) : ""} (${f.area_dekar} da)`);
         m.on('click', () => onFieldClick && onFieldClick(f));
         bounds.push(L.latLngBounds([[Number(f.latitude), Number(f.longitude)]]));
       }
@@ -142,7 +142,7 @@ window.CinarMap = (() => {
         const geo = typeof f.polygon_geojson === 'string' ? JSON.parse(f.polygon_geojson) : f.polygon_geojson;
         return {
           type: 'Feature',
-          properties: { id: f.id, name: f.name, type: f.field_type, area_dekar: f.area_dekar, area_hectare: f.area_hectare },
+          properties: { id: f.id, name: f.name, type: f.field_type, city:f.city, district:f.district, neighborhood:f.neighborhood, block_no:f.block_no, parcel_no:f.parcel_no, area_dekar: f.area_dekar, area_hectare: f.area_hectare },
           geometry: geo.geometry || geo,
         };
       })
@@ -154,5 +154,5 @@ window.CinarMap = (() => {
     a.click();
   }
 
-  return { renderFieldsMap, exportGeoJson };
+  return { calcPolygonAreaSqMeters, renderFieldsMap, exportGeoJson };
 })();

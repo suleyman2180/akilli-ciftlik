@@ -97,7 +97,7 @@ window.CinarMap = (() => {
         } catch (_) {}
       } else if (f.latitude && f.longitude) {
         const m = L.circleMarker([Number(f.latitude), Number(f.longitude)], { radius: 9, color, fillOpacity: 0.7 }).addTo(targetGroup);
-        m.bindTooltip(`${f.name} (${f.area_dekar} da)`);
+        m.bindTooltip(`${window.CinarUI.esc(f.name)} (${f.area_dekar} da)`);
         m.on('click', () => onFieldClick && onFieldClick(f));
         bounds.push(L.latLngBounds([[Number(f.latitude), Number(f.longitude)]]));
       }

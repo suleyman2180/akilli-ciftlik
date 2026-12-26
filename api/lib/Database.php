@@ -26,6 +26,8 @@ class Database
         'calendar_events', 'notifications', 'ai_logs', 'audit_logs', 'settings'
     ];
 
+    private const SECRET_SETTINGS = ['ai_api_key', 'weather_api_key'];
+
     public function __construct(array $config)
     {
         $this->config = $config;
@@ -89,14 +91,18 @@ class Database
             $data['_meta']['auto_ids'][$t] = 0;
         }
 
-        // Varsayılan yönetici kullanıcısı (ilk kurulumda şifre değiştirilebilir)
+        // Sadece yeni JSON depolarında ilk yönetici hesabını oluştur.
+        $initialPassword = cfg('INITIAL_ADMIN_PASSWORD');
+        if (strlen($initialPassword) < 12 || strlen($initialPassword) > 72 || trim($initialPassword) === '') {
+            throw new RuntimeException('İlk kurulum için INITIAL_ADMIN_PASSWORD değerini 12–72 bayt olarak ayarlayın.');
+        }
         $data['_meta']['auto_ids']['users'] = 1;
         $data['users'][] = [
             'id' => 1,
             'username' => 'admin',
             'full_name' => 'Çiftlik Yöneticisi',
             'email' => 'yonetici@cinarciftlik.local',
-            'password_hash' => password_hash('cinar1234', PASSWORD_DEFAULT),
+            'password_hash' => password_hash($initialPassword, PASSWORD_DEFAULT),
             'role' => 'admin',
             'active' => 1,
             'last_login_at' => null,
@@ -317,12 +323,51 @@ class Database
             throw new RuntimeException('Veritabanı dosyası açılamadı.');
         }
         flock($fp, LOCK_EX);
-        ftruncate($fp, 0);
-        rewind($fp);
-        fwrite($fp, json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
-        fflush($fp);
-        flock($fp, LOCK_UN);
-        fclose($fp);
+        try {
+            ftruncate($fp, 0);
+            rewind($fp);
+            fwrite($fp, json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+            fflush($fp);
+        } finally {
+            flock($fp, LOCK_UN);
+            fclose($fp);
+        }
+    }
+
+    /**
+     * Okuma-değiştirme-yazma döngüsünü tek bir LOCK_EX kilidi altında atomik çalıştırır
+     */
+    public function mutateJsonStore(callable $callback): mixed
+    {
+        $fp = fopen($this->jsonPath, 'c+');
+        if (!$fp) {
+            throw new RuntimeException('Veritabanı dosyası açılamadı.');
+        }
+        flock($fp, LOCK_EX);
+        try {
+            $raw = stream_get_contents($fp);
+            $store = json_decode($raw ?: '{}', true);
+            if (!is_array($store)) {
+                $store = [];
+            }
+            $result = $callback($store);
+            ftruncate($fp, 0);
+            rewind($fp);
+            fwrite($fp, json_encode($store, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+            fflush($fp);
+            return $result;
+        } finally {
+            flock($fp, LOCK_UN);
+            fclose($fp);
+        }
+    }
+
+    private function parseOrderBy(string $orderBy): array
+    {
+        if (preg_match('/^\s*([a-zA-Z0-9_]+)(?:\s+(ASC|DESC))?\s*$/i', $orderBy, $m)) {
+            return [$m[1], strtoupper($m[2] ?? 'ASC')];
+        }
+        return ['id', 'DESC'];
     }
 
     private function assertTable(string $table): void
@@ -335,6 +380,7 @@ class Database
     public function all(string $table, array $where = [], string $orderBy = 'id DESC'): array
     {
         $this->assertTable($table);
+        [$sortCol, $sortDir] = $this->parseOrderBy($orderBy);
         if ($this->driver === 'mysql') {
             $sql = "SELECT * FROM `{$table}`";
             $params = [];
@@ -347,7 +393,7 @@ class Database
                 }
                 $sql .= " WHERE " . implode(' AND ', $clauses);
             }
-            $sql .= " ORDER BY {$orderBy}";
+            $sql .= " ORDER BY `{$sortCol}` {$sortDir}";
             $stmt = $this->pdo->prepare($sql);
             $stmt->execute($params);
             return $stmt->fetchAll();
@@ -365,7 +411,19 @@ class Database
                 return true;
             }));
         }
-        return array_reverse($rows);
+        usort($rows, function ($a, $b) use ($sortCol, $sortDir) {
+            $va = $a[$sortCol] ?? null;
+            $vb = $b[$sortCol] ?? null;
+            if ($va === $vb) {
+                $cmp = ((int)($a['id'] ?? 0)) <=> ((int)($b['id'] ?? 0));
+            } elseif (is_numeric($va) && is_numeric($vb)) {
+                $cmp = (float)$va <=> (float)$vb;
+            } else {
+                $cmp = strcmp((string)$va, (string)$vb);
+            }
+            return $sortDir === 'DESC' ? -$cmp : $cmp;
+        });
+        return $rows;
     }
 
     public function find(string $table, int $id): ?array
@@ -404,13 +462,13 @@ class Database
             return $this->find($table, $id) ?? array_merge(['id' => $id], $data);
         }
 
-        $store = $this->readJsonStore();
-        $id = (int)($store['_meta']['auto_ids'][$table] ?? 0) + 1;
-        $store['_meta']['auto_ids'][$table] = $id;
-        $row = array_merge(['id' => $id], $data);
-        $store[$table][] = $row;
-        $this->writeJsonStore($store);
-        return $row;
+        return $this->mutateJsonStore(function (&$store) use ($table, $data) {
+            $id = (int)($store['_meta']['auto_ids'][$table] ?? 0) + 1;
+            $store['_meta']['auto_ids'][$table] = $id;
+            $row = array_merge(['id' => $id], $data);
+            $store[$table][] = $row;
+            return $row;
+        });
     }
 
     public function update(string $table, int $id, array $data): ?array
@@ -434,25 +492,26 @@ class Database
             return $this->find($table, $id);
         }
 
-        $store = $this->readJsonStore();
-        $updated = null;
-        foreach ($store[$table] as &$row) {
-            if ((int)($row['id'] ?? 0) === $id) {
-                foreach ($data as $k => $v) {
-                    $row[$k] = $v;
-                }
-                if (array_key_exists('updated_at', $row)) {
-                    $row['updated_at'] = date('Y-m-d H:i:s');
-                }
-                $updated = $row;
-                break;
+        return $this->mutateJsonStore(function (&$store) use ($table, $id, $data) {
+            $updated = null;
+            if (!isset($store[$table]) || !is_array($store[$table])) {
+                return null;
             }
-        }
-        unset($row);
-        if ($updated !== null) {
-            $this->writeJsonStore($store);
-        }
-        return $updated;
+            foreach ($store[$table] as &$row) {
+                if ((int)($row['id'] ?? 0) === $id) {
+                    foreach ($data as $k => $v) {
+                        $row[$k] = $v;
+                    }
+                    if (array_key_exists('updated_at', $row)) {
+                        $row['updated_at'] = date('Y-m-d H:i:s');
+                    }
+                    $updated = $row;
+                    break;
+                }
+            }
+            unset($row);
+            return $updated;
+        });
     }
 
     public function delete(string $table, int $id): bool
@@ -463,29 +522,39 @@ class Database
             $stmt->execute([$id]);
             return $stmt->rowCount() > 0;
         }
-        $store = $this->readJsonStore();
-        $before = count($store[$table] ?? []);
-        $store[$table] = array_values(array_filter($store[$table] ?? [], fn($r) => (int)($r['id'] ?? 0) !== $id));
-        if (count($store[$table]) < $before) {
-            $this->writeJsonStore($store);
-            return true;
-        }
-        return false;
+        return (bool)$this->mutateJsonStore(function (&$store) use ($table, $id) {
+            $before = count($store[$table] ?? []);
+            $store[$table] = array_values(array_filter($store[$table] ?? [], fn($r) => (int)($r['id'] ?? 0) !== $id));
+            return count($store[$table]) < $before;
+        });
     }
 
     public function getSetting(string $key, ?string $default = null): ?string
     {
         $rows = $this->all('settings', ['setting_key' => $key]);
-        return $rows[0]['setting_value'] ?? $default;
+        if (!isset($rows[0]['setting_value'])) {
+            return $default;
+        }
+        $val = (string)$rows[0]['setting_value'];
+        if (in_array($key, self::SECRET_SETTINGS, true)) {
+            $secret = (string)($this->config['security']['app_secret'] ?? '');
+            return Security::decryptSecret($val, $secret);
+        }
+        return $val;
     }
 
     public function setSetting(string $key, string $value): void
     {
+        $stored = $value;
+        if ($value !== '' && in_array($key, self::SECRET_SETTINGS, true)) {
+            $secret = (string)($this->config['security']['app_secret'] ?? '');
+            $stored = Security::encryptSecret($value, $secret);
+        }
         $rows = $this->all('settings', ['setting_key' => $key]);
         if ($rows) {
-            $this->update('settings', (int)$rows[0]['id'], ['setting_value' => $value]);
+            $this->update('settings', (int)$rows[0]['id'], ['setting_value' => $stored]);
         } else {
-            $this->insert('settings', ['setting_key' => $key, 'setting_value' => $value]);
+            $this->insert('settings', ['setting_key' => $key, 'setting_value' => $stored]);
         }
     }
 

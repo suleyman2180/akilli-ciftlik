@@ -785,3 +785,318 @@ body.dark .bai-draft { color: #e4ede8; }
 .bai-bubble-user, .bai-bubble-bot { max-width: 94%; font-size: 12px; line-height: 1.5; }
 .bai-bubble-user { align-self: flex-end; }
 .bai-bubble-bot { align-self: flex-start; max-height: none; overflow: visible; }
+
+/* === Görsel Çiftlik Varlık Kartları (Ahır, Saman Balyası, Süt Kabı, Takvim, Hayvan Kartları) === */
+.visual-showcase-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 15px;
+  margin-top: 16px;
+}
+.visual-barn-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 14px;
+}
+.visual-barn-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.visual-barn-card.is-hay-alert {
+  border-color: rgba(220, 38, 38, 0.45);
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.08);
+}
+.visual-barn-card.is-over-cap {
+  border-color: #dc2626;
+}
+.vbc-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.vbc-top strong { display: block; font-size: 14px; color: var(--green); }
+.vbc-top small { font-size: 11px; color: var(--muted); }
+.vbc-scene {
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px;
+}
+.vbc-svg { width: 100%; height: auto; display: block; }
+.vbc-meta { display: grid; gap: 6px; }
+.vbc-hay-pill {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 11.5px;
+}
+.vbc-hay-pill.ok { background: #eaf4ee; color: #173b29; }
+.vbc-hay-pill.danger { background: #fee2e2; color: #b91c1c; font-weight: 700; }
+.vbc-cap-bar {
+  height: 6px;
+  background: var(--border);
+  border-radius: 99px;
+  overflow: hidden;
+}
+.vbc-cap-bar i { display: block; height: 100%; border-radius: 99px; }
+.vbc-comps { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.visual-stock-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.visual-stock-card {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px;
+}
+.visual-stock-card.is-low {
+  border-color: rgba(220, 38, 38, 0.55);
+  background: rgba(254, 226, 226, 0.28);
+}
+.vsc-svg-wrap {
+  flex-shrink: 0;
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px;
+}
+.vsc-info { flex: 1; min-width: 0; display: grid; gap: 6px; }
+.vsc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; }
+.vsc-head strong { display: block; font-size: 13px; color: var(--green); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vsc-head small { font-size: 10.5px; color: var(--muted); }
+.vsc-amount { font-size: 12px; color: var(--text-sec); }
+.vsc-amount b { font-size: 17px; color: var(--green); }
+.vsc-amount small { display: block; font-size: 10px; color: var(--muted); }
+.vsc-track { height: 6px; background: var(--border); border-radius: 99px; overflow: hidden; }
+.vsc-track i { display: block; height: 100%; border-radius: 99px; }
+.vsc-badges { display: flex; gap: 5px; flex-wrap: wrap; }
+
+/* Hayvan görsel kartları */
+.animal-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+  gap: 14px;
+}
+.animal-visual-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+}
+.avc-media {
+  height: 112px;
+  border-radius: 10px;
+  background: var(--white);
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.avc-media img { width: 100%; height: 100%; object-fit: cover; }
+.avc-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.avc-head strong { font-size: 14px; color: var(--green); }
+.avc-meta { font-size: 11.5px; color: var(--text-sec); display: grid; gap: 3px; }
+
+/* Görsel Aylık Takvim Gridi */
+.cal-wrap { display: grid; gap: 12px; }
+.cal-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.cal-toolbar h3 { margin: 0; font-size: 16px; color: var(--green); }
+.cal-weekdays, .cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+.cal-weekdays div {
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  padding: 4px 0;
+}
+.cal-cell {
+  min-height: 86px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  padding: 6px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  color: var(--text);
+}
+.cal-cell:hover { border-color: var(--green2); }
+.cal-cell.cal-empty { background: transparent; border-style: dashed; opacity: 0.4; cursor: default; }
+.cal-cell.is-today { border: 2px solid var(--orange); background: var(--white); }
+.cal-day-num { font-size: 12px; font-weight: 800; color: var(--green); }
+.cal-ev-list { display: grid; gap: 3px; width: 100%; }
+.cal-ev-pill {
+  font-size: 10px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cal-ev-health { background: #fee2e2; color: #b91c1c; }
+.cal-ev-harvest { background: #fef3c7; color: #92400e; }
+.cal-ev-task { background: #e0f2fe; color: #075985; }
+.cal-ev-general { background: #dcfce7; color: #166534; }
+.cal-ev-more { font-size: 9.5px; color: var(--muted); font-weight: 700; }
+
+/* Cari (Borç / Alacak) kartları */
+.debt-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+.debt-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+}
+.debt-card.is-overdue { border-color: #dc2626; }
+.debt-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.debt-head strong { font-size: 13px; color: var(--green); }
+
+/* Çoklu reçete satırları */
+.recipe-ing-row {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr auto;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.recipe-ing-row select, .recipe-ing-row input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--white);
+  color: var(--text);
+  font-size: 12px;
+}
+
+/* Dark theme adjustments for visuals */
+body.dark .visual-barn-card,
+body.dark .visual-stock-card,
+body.dark .animal-visual-card,
+body.dark .debt-card,
+body.dark .cal-cell {
+  background: #22352a;
+  border-color: #30473a;
+}
+body.dark .vbc-scene,
+body.dark .vsc-svg-wrap,
+body.dark .avc-media,
+body.dark .cal-cell.is-today {
+  background: #16241d;
+  border-color: #30473a;
+}
+body.dark .vbc-top strong,
+body.dark .vsc-head strong,
+body.dark .vsc-amount b,
+body.dark .avc-head strong,
+body.dark .cal-toolbar h3,
+body.dark .cal-day-num,
+body.dark .debt-head strong {
+  color: #eef5f0;
+}
+body.dark .vbc-hay-pill.ok { background: #1a3827; color: #8ce2ab; }
+body.dark .vbc-hay-pill.danger { background: #4c1d1d; color: #fca5a5; }
+body.dark .visual-stock-card.is-low { background: rgba(127, 29, 29, 0.28); border-color: #ef4444; }
+body.dark .cal-ev-health { background: #5c1d1d; color: #fecaca; }
+body.dark .cal-ev-harvest { background: #4d350b; color: #fde68a; }
+body.dark .cal-ev-task { background: #123c54; color: #bae6fd; }
+body.dark .cal-ev-general { background: #163d26; color: #bbf7d0; }
+body.dark .badge-green { background: #1a3d2a; color: #9de5b8; }
+body.dark .badge-orange { background: #4a2810; color: #fdba8c; }
+body.dark .badge-red { background: #4c1d1d; color: #fca5a5; }
+body.dark .badge-gray { background: #26362e; color: #cbd5e1; }
+body.dark .weather-alert { background: #4c1d1d; color: #fecaca; border-color: #7f1d1d; }
+
+/* Topbar Hızlı Ekle Menüsü */
+.quick-add-wrap { position: relative; }
+.quick-add-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: var(--green); color: #fff; border: 0; border-radius: 10px;
+  padding: 7px 12px; font-size: 12px; font-weight: 700; cursor: pointer;
+  white-space: nowrap;
+}
+.quick-add-btn:hover { background: var(--green2); }
+.quick-add-btn svg { width: 14px; height: 14px; }
+.quick-add-menu {
+  position: absolute; right: 0; top: calc(100% + 6px); min-width: 210px;
+  background: var(--white); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14); padding: 6px; z-index: 60;
+  display: grid; gap: 2px;
+}
+.quick-add-menu button {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  background: transparent; border: 0; border-radius: 8px; padding: 8px 10px;
+  font-size: 12px; font-weight: 600; color: var(--text); text-align: left; cursor: pointer;
+}
+.quick-add-menu button:hover { background: var(--bg); color: var(--green); }
+.quick-add-menu button svg { width: 14px; height: 14px; color: var(--orange); }
+body.dark .quick-add-menu { background: #1d2d24; border-color: #30473a; }
+body.dark .quick-add-menu button { color: #e4ede8; }
+body.dark .quick-add-menu button:hover { background: #263a2f; }
+
+/* Dashboard mini görsel stok satırları */
+.stock-row-visual {
+  display: flex !important; align-items: center; gap: 10px;
+  padding: 8px; border-radius: 10px; background: var(--bg);
+  border: 1px solid var(--border);
+}
+.stock-row-visual.is-low { border-color: rgba(220, 38, 38, 0.5); background: rgba(254, 226, 226, 0.22); }
+.stock-mini-svg { flex-shrink: 0; width: 52px; height: 52px; display: grid; place-items: center; background: var(--white); border-radius: 8px; border: 1px solid var(--border); padding: 2px; }
+.stock-mini-svg svg { width: 46px; height: 46px; }
+.stock-mini-body { flex: 1; min-width: 0; display: grid; gap: 5px; }
+.stock-mini-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.stock-mini-meta { display: flex; gap: 5px; flex-wrap: wrap; }
+body.dark .stock-row-visual { background: #22352a; border-color: #30473a; }
+body.dark .stock-mini-svg { background: #16241d; border-color: #30473a; }
+
+/* Reçete maliyet önizleme kutusu */
+.recipe-cost-preview {
+  margin-top: 8px; padding: 8px 12px; border-radius: 8px;
+  background: var(--bg); border: 1px solid var(--border);
+  font-size: 12px; color: var(--text-sec);
+}
+.recipe-cost-preview b { color: var(--green); }
+body.dark .recipe-cost-preview { background: #22352a; border-color: #30473a; color: #cddbd2; }
+body.dark .recipe-cost-preview b { color: #9de5b8; }
+
+@media (max-width: 720px) {
+  .visual-showcase-grid { grid-template-columns: 1fr; }
+  .cal-cell { min-height: 62px; padding: 4px; }
+  .quick-add-btn span { display: none; }
+}
+
+@media print {
+  .sidebar, .topbar, .module-head-actions, .table-tools, .row-actions, .toast { display: none !important; }
+  .app-shell { display: block !important; }
+  .main { margin: 0 !important; padding: 0 !important; }
+  .panel, .stat-card { box-shadow: none !important; border: 1px solid #cbd5e1 !important; break-inside: avoid; }
+}

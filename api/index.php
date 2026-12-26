@@ -49,7 +49,12 @@ if ($route === 'auth/session' && $method === 'GET') {
 
 if ($route === 'auth/login' && $method === 'POST') {
     $body = Security::readJsonBody();
-    $user = Auth::login($db, (string)($body['username'] ?? ''), (string)($body['password'] ?? ''));
+    $user = Auth::login(
+        $db,
+        (string)($body['username'] ?? ''),
+        (string)($body['password'] ?? ''),
+        (string)($config['storage_dir'] ?? '')
+    );
     Security::jsonResponse([
         'ok' => true,
         'user' => $user,
@@ -65,6 +70,24 @@ if ($route === 'auth/logout' && $method === 'POST') {
 // Bundan sonraki tüm istekler oturum ve yazma işlemlerinde CSRF gerektirir
 $currentUser = Auth::requireAuth($db);
 Security::verifyCsrf();
+
+if ($route === 'auth/change-password' && $method === 'POST') {
+    $body = Security::readJsonBody();
+    $currentPassword = (string)($body['current_password'] ?? '');
+    $newPassword = (string)($body['new_password'] ?? '');
+    if (strlen($newPassword) < 6) {
+        Security::errorResponse('Yeni parola en az 6 karakter olmalıdır.');
+    }
+    $userRow = $db->find('users', (int)$currentUser['id']);
+    if (!$userRow || !password_verify($currentPassword, (string)($userRow['password_hash'] ?? ''))) {
+        Security::errorResponse('Mevcut parola hatalı.', 401);
+    }
+    $db->update('users', (int)$currentUser['id'], [
+        'password_hash' => password_hash($newPassword, PASSWORD_DEFAULT),
+    ]);
+    $db->audit(null, (int)$currentUser['id'], 'change_password', 'users', (int)$currentUser['id']);
+    Security::jsonResponse(['ok' => true, 'message' => 'Parolanız güncellendi.']);
+}
 
 $farmId = (int)($_GET['farm_id'] ?? $_SERVER['HTTP_X_FARM_ID'] ?? 1);
 if ($farmId <= 0) {

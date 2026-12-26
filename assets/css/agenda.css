@@ -1,0 +1,75 @@
+/* Ova • giriş ve günlük yönetim */
+#authScreen {overflow:auto;background:radial-gradient(ellipse at 65% 20%,#315f50,#112f29 82%);z-index:5000}
+#authScreen .auth-card {width:min(428px,100%);overflow:hidden;border-radius:26px;padding:34px;background:var(--surface-1)}
+.fa-land {margin:-34px -34px 24px;aspect-ratio:680/280;background:url('../ova.svg') center/cover}
+#authScreen :is(h1,b,small,label) {font-family:'Manrope',sans-serif;color:var(--text)}
+#authScreen input,#authScreen button {min-height:46px;border-radius:12px}
+#authScreen button {background:#18634c;color:white;margin-top:10px}
+#appShell.hidden ~ .mobile-dock {display:none!important}
+#dashboardPage {--fa-accent:#176349;--fa-soft:#eaf4ec;--fa-caption:#52685f}
+.dark #dashboardPage {--fa-accent:#91e6b3;--fa-soft:#244634;--fa-caption:#b7cec0}
+#dashboardPage .bento-greet {
+  padding:26px 30px;border-radius:23px;align-items:flex-start;flex-direction:column;
+  background:linear-gradient(90deg,#123f34 0%,#123f34 41%,transparent 72%),url('../ova.svg') right center/auto 100% no-repeat,#123f34;
+  overflow:hidden;gap:18px
+}
+#dashboardPage .bento-greet h1 {font:800 clamp(25px,2.5vw,36px)/1.2 Manrope,sans-serif;color:white;overflow-wrap:anywhere;margin:10px 0 5px}
+#dashboardPage .bento-greet p {color:#d2ebde;font-size:14px;margin:0}
+#dashboardPage .bento-greet-actions button {background:#ffffff15;border:1px solid #ffffff38;color:white;font:600 13px 'DM Sans',sans-serif;min-height:38px;border-radius:11px;padding:8px 13px}
+#dashboardPage .bento-greet-actions button:hover {background:#ffffff33}
+#dashboardPage .bento-greet-actions .btn-primary {color:#123f34;background:#def69c}
+#dashboardPage .bento-greet>div {max-width:64%}
+#dashboardPage .bento-grid {grid-template-columns:minmax(0,42fr) minmax(0,58fr)}
+#farmAgenda {display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:16px;margin-bottom:16px}
+.fa-card,.fa-more {background:var(--surface-1);border:1px solid var(--border);border-radius:20px;padding:20px;box-shadow:var(--shadow-sm);min-width:0}
+.fa-more {margin-top:18px}
+.fa-more summary {font-weight:700;cursor:pointer;color:var(--fa-accent)}
+.fa-card h2 {font:800 18px Manrope,sans-serif;margin:0;letter-spacing:-.5px;color:var(--text)}
+.fa-head,.fa-summary,.fa-row {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.fa-card button {font:700 13px 'DM Sans',sans-serif;cursor:pointer;border:0;background:transparent;color:var(--fa-accent);border-radius:10px;min-height:34px;padding:5px 9px}
+.fa-card button:disabled {opacity:.45;cursor:default}
+.fa-card button:enabled:hover {background:var(--fa-soft)}
+.fa-card button:focus-visible {outline:3px solid #d78c38;outline-offset:1px}
+.fa-card .fa-add {background:var(--fa-soft);padding:7px 13px}
+.fa-range {margin:14px 0 10px;justify-content:flex-start;font-size:13px;gap:5px}
+.fa-range button:is([data-act=prev],[data-act=next]) {font:22px/1 sans-serif;padding:0 10px;background:var(--surface-2)}
+.fa-range [data-act=late] {margin-left:auto;color:#af4616;background:#fff0dc}
+.fa-days {display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+.fa-days button {display:grid;justify-items:center;gap:5px;background:var(--surface-2);padding:10px 0 8px;color:var(--fa-caption);font-size:12px;border-radius:14px}
+.fa-days strong {font-size:19px;color:var(--text)}
+.fa-days i {width:5px;height:5px;border-radius:50%}
+.fa-days i.busy {background:#ef9850}
+.fa-card button[aria-pressed=true],.fa-card button[aria-pressed=true]:hover {background:#176349;color:white}
+.fa-days button[aria-pressed=true] strong {color:white}
+.fa-list {max-height:145px;overflow:auto;margin-top:10px}
+.fa-card .fa-row {width:100%;font-size:13px;color:var(--text);text-align:left;border-top:1px solid var(--border);padding:12px 4px;overflow-wrap:anywhere}
+.fa-row span {flex:1;min-width:92px;font-weight:700}
+.fa-row b {color:var(--fa-accent);font-size:12px}
+.fa-list p,.fa-card small {display:block;color:var(--fa-caption);font:500 13px/1.45 'DM Sans',sans-serif;margin:4px 0 0}
+.fa-list p {text-align:center;padding:13px 0}
+.fa-summary {justify-content:flex-start;margin:16px 0;gap:18px}
+.fa-summary b {font-size:18px}
+.fa-ring {display:grid;place-items:center;width:98px;aspect-ratio:1;background:conic-gradient(#32996c var(--pct),var(--rest) 0);border-radius:50%}
+.fa-ring strong {display:grid;place-items:center;background:var(--surface-1);width:78%;aspect-ratio:1;border-radius:50%;font-size:19px}
+@media(max-width:1150px){
+  #dashboardPage .bento-grid {grid-template-columns:1fr}
+  #dashboardPage .bento-greet {background-position:center,right -75px center}
+  #dashboardPage .bento-greet>div {max-width:80%}
+}
+@media(max-width:950px){
+  #farmAgenda {grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:720px){
+  #dashboardPage .bento-greet {background:linear-gradient(0deg,#123f34 0%,#123f34 51%,transparent 76%),url('../ova.svg') center top/100% auto no-repeat,#123f34;padding:27vw 16px 16px;gap:14px}
+  #dashboardPage .bento-greet>div {max-width:100%;width:100%}
+  #dashboardPage .bento-greet-actions {display:grid;grid-template-columns:1fr 1fr}
+  #dashboardPage .bento-greet-actions button {padding:6px 4px;justify-content:center}
+  .fa-card,.fa-more {padding:14px}
+  .fa-days {gap:4px}
+  .fa-card button {min-height:39px}
+  .fa-range {font-size:12px}
+  #dashboardPage .bento-grid {grid-template-columns:minmax(0,1fr)}
+}
+#dashboardPage .bento-greet .live-pill {color:#c1f6d1;background:#173f32}
+#dashboardPage .bento-greet .live-pill.warn {color:#ffdea7;background:#573b27}
+#dashboardPage .weather-days {grid-template-columns:repeat(auto-fit,minmax(76px,1fr))}

@@ -9,17 +9,22 @@ Mevcut Çınar Akıllı Çiftlik prototipi üzerine kurulmuş; hayvancılık, bi
 - **Grafikler & İkonlar:** Chart.js, Lucide SVG Icons
 - **Çevrimdışı Depolama:** IndexedDB (`CinarOfflineDB` önbellek + bekleyen işlem kuyruğu)
 - **Backend:** PHP 8+ REST API (`api/index.php`)
-- **Veritabanı:** MySQL/MariaDB (`database/migrations/001_initial_schema.sql`) veya sıfır kurulumlu atomik JSON depolama (`DB_DRIVER=json`)
+- **Veritabanı:** MySQL/MariaDB (`database/migrations/001_initial_schema.sql`) veya atomik JSON depolama (`DB_DRIVER=json`)
 
 ## Kurulum
 
 1. **Hızlı Başlangıç (PHP Yerleşik Sunucu ile):**
    ```bash
-   cd "/home/user/Masaüstü/akilli-ciftlik"
-   php -S 127.0.0.1:8080
+   cd akilli-ciftlik
+   # Mevcut .env dosyasını koru
+   test -f .env || cp .env.example .env
+   # İlk JSON kurulumu için aşağıda açıklanan ayarları yap
+   nano .env
+   php -S 127.0.0.1:8080 router.php
    ```
    Tarayıcıda `http://127.0.0.1:8080` adresini açın.
-   - Varsayılan yönetici hesabı: `admin` / `cinar1234`
+   - Yeni JSON kurulumunda sunucuyu başlatmadan önce `.env` içinde `INITIAL_ADMIN_PASSWORD` için benzersiz, rastgele bir parola (12–72 bayt) ve `APP_SECRET` için ayrı bir rastgele değer belirleyin. Her değer için ayrı ayrı `openssl rand -hex 32` çalıştırabilirsiniz.
+   - İlk kez `admin` ile giriş yapınca Ayarlar bölümünden parolayı değiştirin ve `INITIAL_ADMIN_PASSWORD` değerini ortamdan kaldırın. Mevcut JSON hesaplarının parolası otomatik değişmez. Eski varsayılan parolayı kullanıyorsanız hemen değiştirin.
 
 2. **MySQL / MariaDB Kurulumu (Önerilen Üretim Ortamı):**
    ```bash

@@ -31,6 +31,8 @@ class Auth
         if (!$user || !(int)($user['active'] ?? 1)) {
             return null;
         }
+        $initialPassword = cfg('INITIAL_ADMIN_PASSWORD');
+        $user['must_change_password'] = $initialPassword !== '' && password_verify($initialPassword, (string)($user['password_hash'] ?? ''));
         unset($user['password_hash']);
         return $user;
     }
@@ -51,20 +53,40 @@ class Auth
         }
     }
 
-    public static function login(Database $db, string $username, string $password): array
+    public static function login(Database $db, string $username, string $password, string $storageDir = ''): array
     {
-        $users = $db->all('users', ['username' => trim($username)]);
+        $cleanUser = trim($username);
+        $ip = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
+        $rateKey = 'login:' . hash('sha256', $ip . '|' . mb_strtolower($cleanUser));
+
+        if ($storageDir !== '') {
+            $limit = Security::checkRateLimit($storageDir, $rateKey, 5, 900);
+            if (!$limit['allowed']) {
+                $mins = max(1, (int)ceil($limit['retry_after'] / 60));
+                Security::errorResponse("Çok fazla başarısız giriş denemesi. Lütfen {$mins} dakika sonra tekrar deneyin.", 429);
+            }
+        }
+
+        $users = $db->all('users', ['username' => $cleanUser]);
         $user = $users[0] ?? null;
         if (!$user || !password_verify($password, (string)($user['password_hash'] ?? ''))) {
+            if ($storageDir !== '') {
+                Security::recordRateLimitFailure($storageDir, $rateKey, 900);
+            }
             Security::errorResponse('Kullanıcı adı veya parola hatalı.', 401);
         }
         if (!(int)($user['active'] ?? 1)) {
             Security::errorResponse('Hesap pasif durumda.', 403);
         }
+        if ($storageDir !== '') {
+            Security::clearRateLimit($storageDir, $rateKey);
+        }
         session_regenerate_id(true);
         $_SESSION['user_id'] = (int)$user['id'];
         $db->update('users', (int)$user['id'], ['last_login_at' => date('Y-m-d H:i:s')]);
         $db->audit(null, (int)$user['id'], 'login', 'users', (int)$user['id']);
+        $initialPassword = cfg('INITIAL_ADMIN_PASSWORD');
+        $user['must_change_password'] = $initialPassword !== '' && password_verify($initialPassword, (string)($user['password_hash'] ?? ''));
         unset($user['password_hash']);
         return $user;
     }

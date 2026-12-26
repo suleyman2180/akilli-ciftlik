@@ -7,6 +7,7 @@ declare(strict_types=1);
 
 // --- AI ASİSTAN VE ÖNERİ SİSTEMİ ---
 if ($route === 'ai/task' && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
     $b = Security::readJsonBody();
     // PHP oturum dosyası istek boyunca kilitli kalır; AI yanıtı beklenirken diğer tüm istekler (sayfa, liste, harita)
     // sıraya girip donuyordu. Oturumu serbest bırakıp uzun AI çağrısını kilitsiz yapıyoruz.
@@ -16,10 +17,12 @@ if ($route === 'ai/task' && $method === 'POST') {
     @set_time_limit(150);
     $ai = new AiService($db, $config);
     $res = $ai->handleTask($farmId, (int)$currentUser['id'], $b);
-    Security::jsonResponse($res, ($res['ok'] ?? false) ? 200 : 200);
+    $status = ($res['ok'] ?? false) ? 200 : (int)($res['status'] ?? (($res['configured'] ?? true) ? 502 : 400));
+    Security::jsonResponse($res, $status);
 }
 
 if ($route === 'ai/confirm' && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
     $b = Security::readJsonBody();
     $draft = $b['draft_action'] ?? null;
     if (!is_array($draft) || empty($draft['action_type'])) {
@@ -79,18 +82,28 @@ if ($route === 'ai/confirm' && $method === 'POST') {
         $saleDate = Security::cleanString($p['sale_date'] ?? '', 10) ?: date('Y-m-d');
         $buyer = Security::cleanString($p['buyer'] ?? '', 120);
         $db->update('animals', $animalId, ['status' => 'satildi', 'sale_date' => $saleDate, 'sale_price' => $salePrice]);
-        $db->insert('finance_transactions', [
-            'farm_id' => $farmId,
-            'tx_type' => 'Gelir',
-            'category' => 'Hayvan Satışı',
-            'amount' => $salePrice,
-            'tx_date' => $saleDate,
-            'description' => "Hayvan satışı: {$animal['name']} ({$animal['tag_id']})" . ($buyer !== '' ? " - {$buyer}" : ''),
-            'payment_method' => 'Nakit',
-            'related_type' => 'animal',
-            'related_id' => $animalId,
-            'idempotency_key' => "animal-sale-{$animalId}",
-        ]);
+        $idemp = "animal-sale-{$animalId}";
+        $txExists = false;
+        foreach ($db->all('finance_transactions', ['farm_id' => $farmId]) as $tx) {
+            if (($tx['idempotency_key'] ?? '') === $idemp) {
+                $txExists = true;
+                break;
+            }
+        }
+        if (!$txExists) {
+            $db->insert('finance_transactions', [
+                'farm_id' => $farmId,
+                'tx_type' => 'Gelir',
+                'category' => 'Hayvan Satışı',
+                'amount' => $salePrice,
+                'tx_date' => $saleDate,
+                'description' => "Hayvan satışı: {$animal['name']} ({$animal['tag_id']})" . ($buyer !== '' ? " - {$buyer}" : ''),
+                'payment_method' => 'Nakit',
+                'related_type' => 'animal',
+                'related_id' => $animalId,
+                'idempotency_key' => $idemp,
+            ]);
+        }
         $db->insert('animal_movements', [
             'farm_id' => $farmId,
             'animal_id' => $animalId,
@@ -150,10 +163,15 @@ if ($route === 'weather' && $method === 'GET') {
 
 // --- TAKVİM & BİLDİRİMLER ---
 if ($route === 'calendar' && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
     $b = Security::readJsonBody();
+    $title = Security::cleanString($b['title'] ?? '', 200);
+    if ($title === '') {
+        Security::errorResponse('Etkinlik başlığı zorunludur.');
+    }
     $item = $db->insert('calendar_events', [
         'farm_id' => $farmId,
-        'title' => Security::cleanString($b['title'] ?? '', 200),
+        'title' => $title,
         'event_type' => Security::cleanString($b['event_type'] ?? 'genel', 60),
         'event_date' => $b['event_date'] ?: date('Y-m-d'),
         'status' => Security::cleanString($b['status'] ?? 'Bekliyor', 50),
@@ -161,7 +179,17 @@ if ($route === 'calendar' && $method === 'POST') {
     ]);
     Security::jsonResponse(['ok' => true, 'item' => $item], 201);
 }
+if ($route === 'notifications/read-all' && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
+    foreach ($db->all('notifications', ['farm_id' => $farmId]) as $n) {
+        if (!(int)($n['is_read'] ?? 0)) {
+            $db->update('notifications', (int)$n['id'], ['is_read' => 1]);
+        }
+    }
+    Security::jsonResponse(['ok' => true]);
+}
 if (preg_match('#^notifications/(\d+)/read$#', $route, $m) && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
     $id = (int)$m[1];
     assertFarmRecord($db, 'notifications', $id, $farmId);
     $db->update('notifications', $id, ['is_read' => 1]);
@@ -170,6 +198,7 @@ if (preg_match('#^notifications/(\d+)/read$#', $route, $m) && $method === 'POST'
 
 // --- DOSYA YÜKLEME ---
 if ($route === 'upload' && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
     if (empty($_FILES['file'])) {
         Security::errorResponse('Yüklenecek dosya seçilmedi.');
     }
@@ -203,6 +232,7 @@ if ($route === 'settings' && $method === 'POST') {
 
 // --- YEDEKLEME VE GERİ YÜKLEME ---
 if ($route === 'backups' && $method === 'GET') {
+    Auth::requireRole($currentUser, ['admin', 'manager']);
     $bs = new BackupService($db, $config);
     Security::jsonResponse(['ok' => true, 'items' => $bs->listBackups()]);
 }
@@ -213,6 +243,7 @@ if ($route === 'backups/create' && $method === 'POST') {
     Security::jsonResponse(['ok' => true, 'backup' => $file]);
 }
 if ($route === 'backups/export' && $method === 'GET') {
+    Auth::requireRole($currentUser, ['admin', 'manager']);
     $bs = new BackupService($db, $config);
     Security::jsonResponse($bs->exportAll());
 }
@@ -227,15 +258,14 @@ if ($route === 'backups/restore' && $method === 'POST') {
 
 // --- ESKİ TARAYICI VERİLERİNİ (localStorage) VERİ KAYBI OLMADAN AKTARMA ---
 if ($route === 'migrate-legacy' && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager']);
     $b = Security::readJsonBody();
     $legacy = $b['legacy_data'] ?? null;
     if (!is_array($legacy)) {
         Security::errorResponse('Geçersiz legacy veri paketi.');
     }
     if ($db->getDriver() === 'json') {
-        $store = $db->readJsonStore();
-        $db->seedFromLegacyArray($store, $legacy, $farmId);
-        $db->writeJsonStore($store);
+        $db->mutateJsonStore(fn(&$store) => $db->seedFromLegacyArray($store, $legacy, $farmId));
     } else {
         // MySQL modunda güvenli tekil aktarım
         foreach (($legacy['barns'] ?? []) as $bn) {

@@ -1,0 +1,1216 @@
+/* =====================================================================
+   AKILLI ÇİFTLİK — PREMIUM AGRICULTURE SAAS DESIGN SYSTEM (2026)
+   Inspired by 21st.dev, Magic UI, Aceternity UI, React Bits & Tremor
+   Pure Modern CSS3 — Zero Build Step — Full Light/Dark Parity
+   ===================================================================== */
+
+:root {
+  /* Brand & Semantic Tokens */
+  --saas-emerald: #173b29;
+  --saas-emerald-2: #22543d;
+  --saas-emerald-3: #2e7d54;
+  --saas-mint: #4ad07f;
+  --saas-mint-soft: rgba(74, 208, 127, 0.14);
+  --saas-accent: #e85f1c;
+  --saas-accent-hover: #cf4e10;
+  --saas-accent-soft: rgba(232, 95, 28, 0.12);
+  --saas-amber: #d97706;
+  --saas-sky: #0284c7;
+  --saas-rose: #dc2626;
+
+  /* Surfaces & Glassmorphism */
+  --surface-1: #ffffff;
+  --surface-2: #f6f8f7;
+  --surface-3: #edf2ef;
+  --glass-bg: rgba(255, 255, 255, 0.78);
+  --glass-border: rgba(23, 59, 41, 0.08);
+  --glass-blur: 14px;
+  --spotlight-color: rgba(46, 125, 84, 0.10);
+  --beam-c1: #2e7d54;
+  --beam-c2: #4ad07f;
+  --beam-c3: #e85f1c;
+
+  /* Typography & Radii */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-xl: 22px;
+  --shadow-xs: 0 1px 2px rgba(13, 36, 24, 0.04);
+  --shadow-sm: 0 4px 14px rgba(13, 36, 24, 0.05);
+  --shadow-md: 0 12px 32px rgba(13, 36, 24, 0.08);
+  --shadow-lg: 0 22px 54px rgba(13, 36, 24, 0.14);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Chart Theme Tokens */
+  --chart-grid: rgba(23, 59, 41, 0.07);
+  --chart-tick: #64746b;
+}
+
+body.dark {
+  --surface-1: #18261e;
+  --surface-2: #121d17;
+  --surface-3: #203228;
+  --glass-bg: rgba(24, 38, 30, 0.80);
+  --glass-border: rgba(255, 255, 255, 0.09);
+  --spotlight-color: rgba(74, 208, 127, 0.13);
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-sm: 0 6px 18px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.38);
+  --shadow-lg: 0 26px 64px rgba(0, 0, 0, 0.50);
+  --chart-grid: rgba(255, 255, 255, 0.07);
+  --chart-tick: #9db2a5;
+}
+
+/* Smooth Ambient Canvas */
+body {
+  background-image:
+    radial-gradient(circle at 12% 0%, rgba(74, 208, 127, 0.06), transparent 42%),
+    radial-gradient(circle at 92% 4%, rgba(232, 95, 28, 0.05), transparent 36%);
+  background-attachment: fixed;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+body.dark {
+  background-image:
+    radial-gradient(circle at 12% 0%, rgba(46, 125, 84, 0.14), transparent 44%),
+    radial-gradient(circle at 92% 4%, rgba(232, 95, 28, 0.09), transparent 38%);
+}
+
+/* Sticky Glass Topbar */
+.topbar {
+  background: var(--glass-bg) !important;
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  border-bottom: 1px solid var(--glass-border) !important;
+  box-shadow: var(--shadow-xs);
+}
+
+/* Refined Sidebar (Expandable, Aceternity-inspired) */
+.sidebar {
+  background: linear-gradient(180deg, #173b29 0%, #102a1d 55%, #0c2116 100%) !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow: 6px 0 30px rgba(0, 0, 0, 0.10);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+.sidebar .nav-link {
+  position: relative;
+  border-radius: 10px;
+  font-weight: 500;
+  transition: background 0.18s var(--ease-spring), color 0.18s ease, transform 0.18s var(--ease-spring);
+}
+.sidebar .nav-link:hover {
+  background: rgba(255, 255, 255, 0.09);
+  transform: translateX(2px);
+}
+.sidebar.collapsed .nav-link:hover {
+  transform: none;
+}
+.sidebar .nav-link.active {
+  background: linear-gradient(90deg, rgba(232, 95, 28, 0.22), rgba(255, 255, 255, 0.09)) !important;
+  box-shadow: inset 3px 0 0 var(--saas-accent), 0 4px 12px rgba(0, 0, 0, 0.14);
+  font-weight: 600;
+  color: #fff;
+}
+.sidebar .farm-switch {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+.sidebar .farm-switch:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(74, 208, 127, 0.4);
+}
+.sidebar .farm-dot {
+  animation: pulseDot 2.4s ease-in-out infinite;
+}
+
+/* Search Trigger & Cmd+K Keycap */
+.global-search-wrap {
+  border-radius: 11px !important;
+  background: var(--surface-2) !important;
+  border: 1px solid var(--glass-border) !important;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+.global-search-wrap:focus-within {
+  border-color: var(--saas-emerald-3) !important;
+  box-shadow: 0 0 0 3px rgba(46, 125, 84, 0.12);
+  background: var(--surface-1) !important;
+}
+.cmd-kbd-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font: 700 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.cmd-kbd-btn:hover {
+  border-color: var(--saas-emerald-3);
+  color: var(--green);
+}
+body.dark .cmd-kbd-btn {
+  background: #14221a;
+  border-color: #31483b;
+  color: #a9bdb0;
+}
+
+/* =====================================================================
+   1. CARD SPOTLIGHT (Aceternity UI Inspired)
+   ===================================================================== */
+.spotlight-card {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.spotlight-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  background: radial-gradient(
+    420px circle at var(--mx, 50%) var(--my, 50%),
+    var(--spotlight-color),
+    transparent 52%
+  );
+  transition: opacity 0.28s ease;
+}
+.spotlight-card:hover::before {
+  opacity: 1;
+}
+.spotlight-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* =====================================================================
+   2. BORDER BEAM (Magic UI Inspired)
+   ===================================================================== */
+@keyframes saasBorderBeam {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+.border-beam-card {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.border-beam-card::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  z-index: 2;
+  background: conic-gradient(
+    from var(--beam-angle, 0deg),
+    transparent 0deg 265deg,
+    var(--beam-c1) 295deg,
+    var(--beam-c2) 325deg,
+    var(--beam-c3) 348deg,
+    transparent 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: beamAngleSpin 5.5s linear infinite;
+}
+@property --beam-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+@keyframes beamAngleSpin {
+  to { --beam-angle: 360deg; }
+}
+
+/* =====================================================================
+   3. ANIMATED NUMBER TICKER & BLUR-IN (21st.dev / React Bits Inspired)
+   ===================================================================== */
+.num-ticker {
+  font-variant-numeric: tabular-nums;
+  display: inline-block;
+  transition: filter 0.35s var(--ease-spring), opacity 0.35s ease;
+}
+.num-ticker.is-updating {
+  filter: blur(2.5px);
+  opacity: 0.72;
+}
+
+/* =====================================================================
+   4. LIVE STATUS PULSE & DELTA PILLS
+   ===================================================================== */
+@keyframes pulseDot {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(74, 208, 127, 0.55); }
+  50% { box-shadow: 0 0 0 6px rgba(74, 208, 127, 0); }
+}
+@keyframes pulseDotOrange {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(232, 95, 28, 0.55); }
+  50% { box-shadow: 0 0 0 6px rgba(232, 95, 28, 0); }
+}
+.live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  background: var(--saas-mint-soft);
+  color: #166534;
+  border: 1px solid rgba(46, 125, 84, 0.22);
+}
+body.dark .live-pill {
+  color: #8ce2ab;
+  border-color: rgba(74, 208, 127, 0.28);
+}
+.live-pill .live-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  animation: pulseDot 2s ease-in-out infinite;
+}
+.live-pill.warn {
+  background: var(--saas-accent-soft);
+  color: #c2410c;
+  border-color: rgba(232, 95, 28, 0.25);
+}
+.live-pill.warn .live-pill-dot {
+  background: var(--saas-accent);
+  animation: pulseDotOrange 2s ease-in-out infinite;
+}
+body.dark .live-pill.warn {
+  color: #fdba8c;
+}
+
+.delta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+.delta-pill.up { background: rgba(34, 197, 94, 0.14); color: #15803d; }
+.delta-pill.down { background: rgba(220, 38, 38, 0.13); color: #b91c1c; }
+.delta-pill.flat { background: rgba(100, 116, 139, 0.12); color: #475569; }
+body.dark .delta-pill.up { color: #86efac; }
+body.dark .delta-pill.down { color: #fca5a5; }
+body.dark .delta-pill.flat { color: #cbd5e1; }
+
+/* =====================================================================
+   5. INLINE SPARKLINE
+   ===================================================================== */
+.kpi-sparkline {
+  width: 100%;
+  height: 30px;
+  margin-top: 8px;
+  display: block;
+  overflow: visible;
+}
+.kpi-sparkline path.spark-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.kpi-sparkline path.spark-area {
+  stroke: none;
+  opacity: 0.18;
+}
+
+/* =====================================================================
+   6. ANIMATED CIRCULAR PROGRESS RING (Magic UI Inspired)
+   ===================================================================== */
+.circ-progress {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+}
+.circ-progress svg {
+  transform: rotate(-90deg);
+}
+.circ-progress circle.circ-track {
+  fill: none;
+  stroke: var(--border);
+}
+.circ-progress circle.circ-fill {
+  fill: none;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.9s var(--ease-spring);
+}
+.circ-progress .circ-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+}
+.circ-progress .circ-center b {
+  font: 800 18px/1 Manrope, sans-serif;
+  color: var(--ink, var(--text));
+  font-variant-numeric: tabular-nums;
+}
+.circ-progress .circ-center small {
+  font-size: 9.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+/* =====================================================================
+   7. ANIMATED LIST (Magic UI Inspired)
+   ===================================================================== */
+@keyframes animListIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.anim-list-item {
+  opacity: 0;
+  animation: animListIn 0.42s var(--ease-spring) forwards;
+}
+
+/* =====================================================================
+   8. BENTO REFINEMENTS & SaaS RIBBON
+   ===================================================================== */
+.bento-card {
+  border-radius: var(--radius-lg) !important;
+  box-shadow: var(--shadow-sm) !important;
+  transition: transform 0.22s var(--ease-spring), box-shadow 0.22s var(--ease-spring), border-color 0.2s ease !important;
+}
+.bento-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md) !important;
+  border-color: rgba(46, 125, 84, 0.24) !important;
+}
+body.dark .bento-card:hover {
+  border-color: rgba(74, 208, 127, 0.28) !important;
+}
+.bento-greet-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.saas-kpi-ribbon {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.ribbon-card {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  box-shadow: var(--shadow-xs);
+  transition: transform 0.2s var(--ease-spring), box-shadow 0.2s var(--ease-spring), border-color 0.2s ease;
+  cursor: pointer;
+}
+.ribbon-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm);
+  border-color: rgba(46, 125, 84, 0.28);
+}
+.ribbon-meta small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.ribbon-meta strong {
+  display: block;
+  font: 800 20px/1.2 Manrope, sans-serif;
+  color: var(--ink, var(--text));
+  margin: 4px 0;
+  font-variant-numeric: tabular-nums;
+}
+.panel {
+  border-radius: var(--radius-lg) !important;
+  box-shadow: var(--shadow-sm) !important;
+}
+
+/* =====================================================================
+   9. COMMAND PALETTE (21st.dev Cmd+K Dialog)
+   ===================================================================== */
+dialog.cmd-dialog {
+  width: min(600px, calc(100% - 24px));
+  padding: 0;
+  border: 1px solid var(--glass-border);
+  border-radius: 18px;
+  background: var(--surface-1);
+  color: var(--text);
+  box-shadow: 0 30px 90px rgba(8, 22, 15, 0.42);
+  overflow: hidden;
+  margin-top: min(11vh, 96px);
+  margin-bottom: auto;
+}
+dialog.cmd-dialog::backdrop {
+  background: rgba(9, 24, 16, 0.52);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+}
+.cmd-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.cmd-header svg {
+  width: 18px;
+  height: 18px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.cmd-header input {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  font: 500 14px 'DM Sans', sans-serif;
+  color: var(--text);
+  outline: none;
+}
+.cmd-close-esc {
+  font: 700 10px ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  cursor: pointer;
+}
+.cmd-list {
+  max-height: min(60vh, 420px);
+  overflow-y: auto;
+  padding: 8px;
+}
+.cmd-group-title {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 8px 10px 4px;
+}
+.cmd-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font: 500 13px 'DM Sans', sans-serif;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+.cmd-item:hover,
+.cmd-item.is-selected {
+  background: var(--surface-3);
+  color: var(--green);
+}
+body.dark .cmd-item:hover,
+body.dark .cmd-item.is-selected {
+  background: #23382c;
+  color: #fff;
+}
+.cmd-item-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+  color: var(--green2);
+  flex-shrink: 0;
+}
+body.dark .cmd-item-icon {
+  color: #76d498;
+}
+.cmd-item-icon svg {
+  width: 15px;
+  height: 15px;
+}
+.cmd-item-body {
+  flex: 1;
+  min-width: 0;
+}
+.cmd-item-body b {
+  display: block;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cmd-item-body small {
+  display: block;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.cmd-item-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  background: var(--surface-2);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.cmd-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 9px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 11px;
+  color: var(--muted);
+}
+.cmd-footer kbd {
+  font: 700 10px ui-monospace, monospace;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+/* =====================================================================
+   10. FILE UPLOAD DROPZONE (21st.dev Inspired)
+   ===================================================================== */
+.upload-dropzone {
+  border: 2px dashed var(--border-strong, #cbd5e1);
+  border-radius: 14px;
+  padding: 20px;
+  text-align: center;
+  background: var(--surface-2);
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+.upload-dropzone:hover,
+.upload-dropzone.is-dragover {
+  border-color: var(--saas-emerald-3);
+  background: var(--saas-mint-soft);
+}
+.upload-dropzone svg {
+  width: 28px;
+  height: 28px;
+  color: var(--green2);
+  margin-bottom: 6px;
+}
+.upload-dropzone strong {
+  display: block;
+  font-size: 13px;
+  color: var(--text);
+}
+.upload-dropzone small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* =====================================================================
+   11. COMPARISON CARD & SHIMMER SKELETON
+   ===================================================================== */
+.comp-bar-wrap {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+  display: flex;
+  margin-top: 8px;
+}
+.comp-bar-a {
+  height: 100%;
+  background: var(--saas-emerald-3);
+  transition: width 0.8s var(--ease-spring);
+}
+.comp-bar-b {
+  height: 100%;
+  background: var(--saas-accent);
+  transition: width 0.8s var(--ease-spring);
+}
+@keyframes saasShimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.skeleton-line {
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-3) 50%, var(--surface-2) 75%);
+  background-size: 200% 100%;
+  animation: saasShimmer 1.4s ease-in-out infinite;
+  margin-bottom: 8px;
+}
+
+/* =====================================================================
+   12. RICH TOAST STACK (Sonner-inspired)
+   ===================================================================== */
+.toast-stack {
+  position: fixed;
+  bottom: 22px;
+  right: 22px;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(360px, calc(100vw - 32px));
+  pointer-events: none;
+}
+.toast-item {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: var(--surface-1);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-lg);
+  font-size: 12.5px;
+  line-height: 1.4;
+  pointer-events: auto;
+  animation: animListIn 0.28s var(--ease-spring) forwards;
+}
+.toast-item .ti-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22c55e;
+  margin-top: 5px;
+  flex-shrink: 0;
+}
+.toast-item.warn .ti-dot { background: var(--saas-amber); }
+.toast-item.error .ti-dot { background: var(--saas-rose); }
+.toast-item .ti-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2.5px;
+  width: 100%;
+  background: linear-gradient(90deg, var(--saas-emerald-3), var(--saas-mint));
+  transform-origin: left center;
+  animation: toastShrink linear forwards;
+}
+.toast-item.error .ti-bar { background: var(--saas-rose); }
+.toast-item.warn .ti-bar { background: var(--saas-amber); }
+@keyframes toastShrink {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+/* =====================================================================
+   13. MOBILE BOTTOM DOCK NAVIGATION
+   ===================================================================== */
+.mobile-dock {
+  display: none;
+}
+@media (max-width: 760px) {
+  .mobile-dock {
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    z-index: 35;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 2px;
+    padding: 6px;
+    border-radius: 16px;
+    background: var(--glass-bg);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--shadow-lg);
+  }
+  .mobile-dock a,
+  .mobile-dock button {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    padding: 6px 2px;
+    border-radius: 10px;
+    font: 600 9.5px 'DM Sans', sans-serif;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .mobile-dock a.active,
+  .mobile-dock button.active {
+    background: var(--saas-mint-soft);
+    color: var(--green);
+  }
+  body.dark .mobile-dock a.active {
+    color: #8ce2ab;
+  }
+  .mobile-dock svg {
+    width: 17px;
+    height: 17px;
+  }
+  .main {
+    padding-bottom: 84px;
+  }
+}
+
+/* Responsive Ribbon */
+@media (max-width: 1120px) {
+  .saas-kpi-ribbon { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .saas-kpi-ribbon { grid-template-columns: 1fr; }
+  .toast-stack { bottom: 86px; right: 12px; left: 12px; max-width: none; }
+}
+
+/* Table Export Toolbar Button */
+.btn-table-export {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  color: var(--text);
+  font: 600 11px 'DM Sans', sans-serif;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.btn-table-export:hover {
+  border-color: var(--saas-emerald-3);
+  color: var(--green);
+}
+.btn-table-export svg { width: 13px; height: 13px; }
+
+/* Respect Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+  .border-beam-card::after,
+  .live-pill-dot,
+  .sidebar .farm-dot,
+  .skeleton-line,
+  .anim-list-item {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .num-ticker.is-updating {
+    filter: none !important;
+    opacity: 1 !important;
+  }
+}
+
+/* =====================================================================
+   14. UPGRADED VISUAL SHOWCASE (AHIRLAR, STOK KAPLARI & HAYVAN KARTLARI)
+   ===================================================================== */
+.visual-showcase-grid {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1.18fr) minmax(0, 0.82fr) !important;
+  gap: 16px !important;
+  align-items: stretch !important;
+}
+.visual-showcase-grid > .panel {
+  display: flex;
+  flex-direction: column;
+}
+.visual-showcase-grid .visual-barn-grid {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 12px !important;
+  flex: 1;
+}
+.visual-showcase-grid .visual-stock-grid {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 10px !important;
+  flex: 1;
+}
+.visual-barn-card {
+  background: var(--surface-2) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 15px !important;
+  padding: 13px !important;
+  transition: transform 0.2s var(--ease-spring), border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.visual-barn-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(46, 125, 84, 0.32) !important;
+  box-shadow: var(--shadow-sm);
+}
+.vbc-scene {
+  background: linear-gradient(180deg, rgba(23, 59, 41, 0.08), rgba(23, 59, 41, 0.02)) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 12px !important;
+  padding: 8px !important;
+}
+body.dark .vbc-scene {
+  background: linear-gradient(180deg, rgba(11, 22, 16, 0.65), rgba(16, 30, 22, 0.45)) !important;
+  border-color: rgba(255, 255, 255, 0.06) !important;
+}
+.visual-stock-card {
+  background: var(--surface-2) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 14px !important;
+  padding: 11px 13px !important;
+  transition: transform 0.2s var(--ease-spring), border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.visual-stock-card:hover {
+  transform: translateY(-1px);
+  border-color: rgba(46, 125, 84, 0.30) !important;
+  box-shadow: var(--shadow-xs);
+}
+.vsc-svg-wrap {
+  width: 72px;
+  height: 72px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px !important;
+  background: var(--surface-1) !important;
+  border: 1px solid var(--glass-border) !important;
+  padding: 4px !important;
+}
+body.dark .vsc-svg-wrap {
+  background: rgba(14, 25, 19, 0.85) !important;
+  border-color: rgba(255, 255, 255, 0.07) !important;
+}
+.vsc-track,
+.vbc-cap-bar {
+  height: 7px !important;
+  background: rgba(148, 163, 184, 0.16) !important;
+}
+.avc-media {
+  height: 118px !important;
+  background: linear-gradient(180deg, var(--surface-2), var(--surface-3)) !important;
+  border: 1px solid var(--glass-border) !important;
+  border-radius: 12px !important;
+}
+.avc-media svg {
+  transition: transform 0.24s var(--ease-spring);
+}
+.animal-visual-card:hover .avc-media svg {
+  transform: scale(1.06);
+}
+@media (max-width: 1180px) {
+  .visual-showcase-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
+@media (max-width: 640px) {
+  .visual-showcase-grid .visual-barn-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+/* Dark Mode .more-btn & Portrait Sizing Polish */
+body.dark .more-btn {
+  background: #203228 !important;
+  color: #dbe8df !important;
+  border: 1px solid #30473a !important;
+}
+body.dark .more-btn:hover {
+  background: #294134 !important;
+  border-color: rgba(74, 208, 127, 0.35) !important;
+  color: #ffffff !important;
+}
+.avc-media svg {
+  width: 96px !important;
+  height: 78px !important;
+}
+
+/* =====================================================================
+   15. TREMOR x 21ST.DEV x KOKONUT UI — ADVANCED ANALYTICS COMPONENTS
+   Tracker, CategoryBar, BarList, Activity Heatmap, Live Ticker, Shimmer
+   ===================================================================== */
+
+/* Shimmer CTA Button (Magic UI) */
+@keyframes saasShimmerSweep {
+  0% { transform: translateX(-120%) skewX(-18deg); }
+  100% { transform: translateX(220%) skewX(-18deg); }
+}
+.shimmer-btn {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.shimmer-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+  transform: translateX(-120%) skewX(-18deg);
+  animation: saasShimmerSweep 4.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* Live Status Ticker Strip (Magic UI Marquee) */
+.live-ticker-wrap {
+  position: relative;
+  overflow: hidden;
+  border-radius: 13px;
+  border: 1px solid var(--glass-border);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-xs);
+  margin-bottom: 16px;
+  padding: 9px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.live-ticker-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--green2);
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding-right: 12px;
+  border-right: 1px solid var(--border);
+}
+body.dark .live-ticker-label { color: #76d498; }
+.live-ticker-viewport {
+  overflow: hidden;
+  flex: 1;
+  mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent);
+}
+.live-ticker-track {
+  display: flex;
+  width: max-content;
+  gap: 28px;
+  animation: tickerScroll 30s linear infinite;
+}
+.live-ticker-wrap:hover .live-ticker-track { animation-play-state: paused; }
+@keyframes tickerScroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.ticker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text);
+  white-space: nowrap;
+}
+.ticker-chip b { color: var(--ink, var(--text)); font-weight: 700; }
+.ticker-chip .t-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+}
+.ticker-chip.warn .t-dot { background: #e85f1c; }
+.ticker-chip.info .t-dot { background: #0284c7; }
+
+/* Tremor Tracker (30-Day Health / Activity Strip) */
+.tremor-tracker {
+  display: grid;
+  grid-template-columns: repeat(30, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 10px;
+}
+.tracker-block {
+  height: 26px;
+  border-radius: 5px;
+  background: rgba(148, 163, 184, 0.22);
+  transition: transform 0.14s ease, filter 0.14s ease;
+  cursor: pointer;
+}
+.tracker-block:hover {
+  transform: scaleY(1.18);
+  filter: brightness(1.1);
+}
+.tracker-block.ok { background: #22c55e; }
+.tracker-block.warn { background: #f59e0b; }
+.tracker-block.err { background: #ef4444; }
+.tracker-block.info { background: #0ea5e9; }
+.tracker-legend {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-top: 6px;
+}
+
+/* Tremor CategoryBar */
+.cat-bar-track {
+  position: relative;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  display: flex;
+  overflow: visible;
+  margin-top: 12px;
+}
+.cat-bar-seg {
+  height: 100%;
+  transition: width 0.7s var(--ease-spring);
+}
+.cat-bar-seg:first-child { border-radius: 999px 0 0 999px; }
+.cat-bar-seg:last-of-type { border-radius: 0 999px 999px 0; }
+.cat-bar-marker {
+  position: absolute;
+  top: -4px;
+  width: 3px;
+  height: 20px;
+  border-radius: 99px;
+  background: var(--ink, var(--text));
+  box-shadow: 0 0 0 2px var(--surface-1);
+}
+.cat-bar-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.cat-bar-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.cat-bar-legend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+/* Tremor BarList */
+.bar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+.bar-list-row {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--surface-2);
+  font-size: 12px;
+}
+.bar-list-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 9px;
+  background: rgba(46, 125, 84, 0.16);
+  pointer-events: none;
+  transition: width 0.7s var(--ease-spring);
+}
+body.dark .bar-list-fill { background: rgba(74, 208, 127, 0.18); }
+.bar-list-fill.warn { background: rgba(232, 95, 28, 0.17); }
+.bar-list-row span,
+.bar-list-row b {
+  position: relative;
+  z-index: 1;
+}
+.bar-list-row b {
+  color: var(--ink, var(--text));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 21st.dev Activity Heatmap (12 Weeks / 84 Days) */
+.heatmap-scroll { overflow-x: auto; padding-bottom: 4px; }
+.heatmap-grid {
+  display: grid;
+  grid-template-rows: repeat(7, 13px);
+  grid-auto-flow: column;
+  grid-auto-columns: 13px;
+  gap: 3px;
+  margin-top: 10px;
+  width: max-content;
+}
+.hm-cell {
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  background: rgba(148, 163, 184, 0.16);
+  transition: transform 0.12s ease;
+}
+.hm-cell:hover { transform: scale(1.3); outline: 1px solid var(--green2); }
+.hm-cell.l1, .hm-scale i.l1 { background: rgba(46, 125, 84, 0.32); }
+.hm-cell.l2, .hm-scale i.l2 { background: rgba(46, 125, 84, 0.56); }
+.hm-cell.l3, .hm-scale i.l3 { background: rgba(46, 125, 84, 0.80); }
+.hm-cell.l4, .hm-scale i.l4 { background: #22c55e; }
+.hm-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 10px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.hm-scale {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.hm-scale i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  display: inline-block;
+  background: rgba(148, 163, 184, 0.16);
+}
+
+/* Analytics Hub Grid */
+.saas-analytics-hub {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+@media (max-width: 960px) {
+  .saas-analytics-hub { grid-template-columns: 1fr; }
+  .tremor-tracker { grid-template-columns: repeat(15, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shimmer-btn::after,
+  .live-ticker-track { animation: none !important; }
+}

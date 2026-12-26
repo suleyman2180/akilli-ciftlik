@@ -37,6 +37,7 @@
       const cached = await api.cacheGet('bootstrap_' + api.getFarmId());
       if (cached) {
         state = cached;
+        hideAuthScreen();
         ui.toast('Çevrimdışı mod: Önbellek verileri gösteriliyor.');
         renderAll();
       } else {
@@ -61,6 +62,9 @@
     $('#userDisplayName').textContent = user.full_name || user.username;
     $('#userRoleLabel').textContent = user.role === 'admin' ? 'Sistem Yöneticisi' : (user.role || 'Yönetici');
     $('#userAvatar').textContent = (user.full_name || user.username || 'Ç').charAt(0).toUpperCase();
+    if (user.must_change_password) {
+      ui.toast('Güvenlik uyarısı: Varsayılan parolayı Ayarlar bölümünden değiştirin.', 5000);
+    }
   }
 
   async function migrateLegacyLocalStorageIfNeeded() {
@@ -128,16 +132,27 @@
     const total = animals.length;
     const capacity = barns.reduce((a, b) => a + Number(b.capacity || 0), 0);
     const occupied = barns.reduce((a, b) => a + Number(b.occupied || 0), 0);
+    const cmp = window.CinarComponents;
 
-    $('#totalAnimals').textContent = String(total);
+    if (cmp) cmp.animateNumber($('#totalAnimals'), total);
+    else $('#totalAnimals').textContent = String(total);
     $('#animalNavCount').textContent = String(total);
-    $('#barnCapacity').textContent = (capacity ? Math.round((occupied / capacity) * 100) : 0) + '%';
+    const occRate = capacity ? Math.round((occupied / capacity) * 100) : 0;
+    if (cmp) cmp.animateNumber($('#barnCapacity'), occRate, { suffix: '%' });
+    else $('#barnCapacity').textContent = occRate + '%';
     $('#capacityBar').style.width = Math.min(100, capacity ? (occupied / capacity) * 100 : 0) + '%';
     $('#capacityText').textContent = `${occupied} / ${capacity} dolu`;
-    $('#feedStock').innerHTML = stock.reduce((a, b) => a + Number(b.amount || 0), 0).toLocaleString('tr-TR') + ' <small>kg</small>';
+    $('#feedStock').textContent = stock.length + ' stok kalemi';
+    window.FarmAgenda.render(state, loadBootstrap);
 
     const lowCount = stock.filter(s => Number(s.amount) <= Number(s.min_limit || 0)).length;
-    $('#lowStockFoot').textContent = lowCount > 0 ? `${lowCount} ürün kritik seviyede` : 'Stoklar yeterli';
+    $('#lowStockFoot').textContent = lowCount > 0 ? `${lowCount} ürün kritik seviyede` : (stock.length ? 'Stoklar yeterli' : 'Stok kaydı yok');
+
+    const liveBadge = $('#liveSystemBadge');
+    if (liveBadge) {
+      liveBadge.className = `live-pill${lowCount > 0 ? ' warn' : ''}`;
+      liveBadge.innerHTML = `<span class="live-pill-dot"></span>${lowCount > 0 ? `${lowCount} Kritik Uyarı` : (stock.length ? 'Stoklar yeterli' : 'Stok kaydı yok')}`;
+    }
 
     // Bento yeni kartları gerçek verilerle doldur
     const activeFarm = (state.farms || []).find(f => Number(f.id) === Number(state.active_farm_id)) || state.farms?.[0];
@@ -146,7 +161,7 @@
     const occPct = capacity ? Math.min(100, Math.round((occupied / capacity) * 100)) : 0;
 
     const greetEl = $('#bentoGreetTitle');
-    if (greetEl) greetEl.textContent = `Merhaba, ${activeFarm?.name || state.settings?.brand_name || 'Güven Kasap'}!`;
+    if (greetEl) greetEl.textContent = `${activeFarm?.name || state.settings?.brand_name || 'Güven Kasap'}`;
 
     const now = new Date();
     const trMonths = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
@@ -256,15 +271,107 @@
 
     const income = tx.filter(x => x.tx_type === 'Gelir').reduce((a, b) => a + Number(b.amount || 0), 0);
     const expense = tx.filter(x => x.tx_type === 'Gider').reduce((a, b) => a + Number(b.amount || 0), 0);
-    $('#netBalance').textContent = ui.money(income - expense);
+    if (cmp) cmp.animateNumber($('#netBalance'), income - expense, { formatter: (n) => ui.money(n) });
+    else $('#netBalance').textContent = ui.money(income - expense);
     $('#donutTotal').textContent = String(total);
+
+    if (cmp) {
+      const compSlot = $('#saasFinanceCompSlot');
+      if (compSlot) {
+        compSlot.innerHTML = cmp.renderComparisonCard({
+          title: 'Gelir / Gider Dengesi',
+          leftLabel: 'Toplam Gelir',
+          leftValue: income,
+          rightLabel: 'Toplam Gider',
+          rightValue: expense,
+          formatVal: (v) => ui.money(v),
+        });
+      }
+      const hub = $('#saasAnalyticsHub');
+      if (hub) {
+        const eventDates = [
+          ...tx.map(t => t.tx_date),
+          ...tasks.map(t => t.due_date || t.created_at),
+          ...(state.health_records || []).map(h => h.record_date || h.created_at),
+          ...(state.animals || []).map(a => a.created_at),
+        ].filter(Boolean);
+
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const trackerBlocks = Array.from({ length: 30 }, (_, i) => {
+          const dt = new Date(today);
+          dt.setDate(today.getDate() - (29 - i));
+          const iso = dt.toLocaleDateString('sv-SE');
+          const dayTx = tx.filter(t => String(t.tx_date || '').slice(0, 10) === iso).length;
+          const dayErr = tasks.filter(t => t.status !== 'Tamamlandı' && String(t.due_date || '').slice(0, 10) === iso).length;
+          const dayHealth = (state.health_records || []).filter(h => String(h.record_date || '').slice(0, 10) === iso).length;
+          const level = dayErr > 0 ? 'warn' : (dayHealth > 0 ? 'info' : (dayTx > 0 ? 'ok' : ''));
+          const tip = `${iso}: ${dayTx} finans, ${dayHealth} sağlık, ${dayErr} bekleyen görev`;
+          return { level, tip };
+        });
+
+        const bigCnt = animals.filter(a => a.type === 'Büyükbaş').length;
+        const smallCnt = animals.filter(a => a.type === 'Küçükbaş').length;
+        const poultryCnt = animals.filter(a => a.type === 'Kanatlı').length;
+
+        const topStocks = [...stock]
+          .sort((a, b) => Number(b.amount || 0) - Number(a.amount || 0))
+          .slice(0, 5)
+          .map(s => ({
+            label: s.name,
+            value: Number(s.amount || 0),
+            tone: Number(s.amount) <= Number(s.min_limit || 0) ? 'warn' : '',
+            unit: s.unit || 'kg',
+          }));
+
+        hub.innerHTML = `
+          <article class="panel spotlight-card">
+            <div class="panel-head">
+              <div>
+                <span class="section-kicker">SÜRÜ TAKİBİ</span>
+                <h3>30 Günlük Çiftlik Nabzı &amp; Sürü Dağılımı</h3>
+                <p>Gerçek finans, sağlık ve görev hareketlerinden üretilir</p>
+              </div>
+              ${cmp.renderLiveBadge(lowCount > 0 ? 'Dikkat' : 'Stabil', lowCount > 0)}
+            </div>
+            ${cmp.renderTrackerBar(trackerBlocks)}
+            <div style="margin-top:16px">
+              <small style="font-size:11px;font-weight:700;color:var(--muted)">Sürü Tür Kompozisyonu</small>
+              ${cmp.renderCategoryBar([
+                { label: 'Büyükbaş', value: bigCnt, color: '#265940' },
+                { label: 'Küçükbaş', value: smallCnt, color: '#e85f1c' },
+                { label: 'Kanatlı', value: poultryCnt, color: '#eab308' },
+              ], occPct)}
+            </div>
+          </article>
+
+          <article class="panel spotlight-card">
+            <div class="panel-head">
+              <div>
+                <span class="section-kicker">KAYIT GEÇMİŞİ</span>
+                <h3>12 Haftalık Aktivite &amp; En Yüksek Stoklar</h3>
+                <p>Kayıt yoğunluğu ve depo sıralaması</p>
+              </div>
+              <button type="button" class="more-btn" data-go="stock">Tüm Stok</button>
+            </div>
+            ${cmp.renderActivityHeatmap(eventDates)}
+            <div style="margin-top:14px">
+              <small style="font-size:11px;font-weight:700;color:var(--muted)">En Yüksek Stok Kalemleri</small>
+              ${cmp.renderBarList(topStocks, { formatVal: (v, item) => `${Number(v).toLocaleString('tr-TR')} ${item.unit}` })}
+            </div>
+          </article>`;
+      }
+    }
 
     $('#notifNavCount').textContent = String(notifs.length);
     $('#notifNavCount').classList.toggle('hidden', notifs.length === 0);
     $('#notifTopDot').classList.toggle('hidden', notifs.length === 0);
 
     $('#stockList').innerHTML = stock.length
-      ? stock.slice(0, 5).map(s => `<div class="stock-row"><span class="stock-name">${ui.esc(s.name)}</span><span class="stock-amount">${Number(s.amount).toLocaleString('tr-TR')} ${ui.esc(s.unit || 'kg')}</span><div class="stock-track"><i style="width:${Math.min(100, Number(s.amount) / Math.max(1, Number(s.amount) + Number(s.min_limit || 0)) * 100)}%"></i></div></div>`).join('')
+      ? stock.slice(0, 5).map(s => window.CinarVisuals
+          ? window.CinarVisuals.renderStockMiniRow(s)
+          : `<div class="stock-row"><span class="stock-name">${ui.esc(s.name)}</span><span class="stock-amount">${Number(s.amount).toLocaleString('tr-TR')} ${ui.esc(s.unit || 'kg')}</span><div class="stock-track"><i style="width:${Math.min(100, Number(s.amount) / Math.max(1, Number(s.amount) + Number(s.min_limit || 0)) * 100)}%"></i></div></div>`
+        ).join('')
       : '<div class="empty-state">Henüz stok kaydı yok.</div>';
 
     const activities = [
@@ -281,28 +388,74 @@
       ? pendingTasks.map(t => `<div class="activity-row"><span class="activity-icon"><i data-lucide="check-square"></i></span><span><b>${ui.esc(t.title)}</b><small>${ui.esc(t.priority || 'Normal')}</small></span><time>${ui.esc(t.due_date || '')}</time></div>`).join('')
       : '<div class="empty-state">Bekleyen görev bulunmuyor.</div>';
 
+    if (cmp) {
+      cmp.applyAnimatedList($('#activityList'));
+      cmp.applyAnimatedList($('#dashboardTasksList'));
+      cmp.initSpotlightCards(document);
+      cmp.enhanceSidebarTooltips();
+    }
+
+    const visualBoard = $('#visualFarmBoard');
+    if (visualBoard && window.CinarVisuals) {
+      visualBoard.innerHTML = window.CinarVisuals.renderDashboardVisualShowcase(state);
+      const milkBtn = $('#quickAddMilkBtn');
+      if (milkBtn) {
+        milkBtn.onclick = () => modules.openStockModal(state, loadBootstrap, {
+          name: 'Günlük Süt Tankı',
+          category: 'Süt / Ürün',
+          unit: 'litre',
+          amount: 120,
+          min_limit: 40,
+        });
+      }
+    }
+
+    renderHeroSatelliteMap();
     drawCharts(animals, tx);
     loadWeather();
   }
 
   function drawCharts(animals, tx) {
     if (!window.Chart) return;
-    const months = ['Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
-    const sums = months.map((_, i) => {
-      const m = String(i + 7).padStart(2, '0');
-      return ['Gelir', 'Gider'].map(type => tx.filter(t => t.tx_type === type && String(t.tx_date || '').slice(5, 7) === m).reduce((a, t) => a + Number(t.amount || 0), 0));
-    });
+    const monthAbbr = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
+    const now = new Date();
+    const buckets = [];
+    for (let offset = 11; offset >= 0; offset--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+      const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const label = `${monthAbbr[d.getMonth()]} ${String(d.getFullYear()).slice(-2)}`;
+      buckets.push({ ym, label });
+    }
+    const sums = buckets.map(b => ['Gelir', 'Gider'].map(type =>
+      tx.filter(t => t.tx_type === type && String(t.tx_date || '').slice(0, 7) === b.ym)
+        .reduce((a, t) => a + Number(t.amount || 0), 0)
+    ));
     if (financeChart) financeChart.destroy();
+    const isDark = document.body.classList.contains('dark');
+    const gridColor = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(23,59,41,0.07)';
+    const tickColor = isDark ? '#9db2a5' : '#64746b';
     financeChart = new Chart($('#financeChart'), {
       type: 'line',
       data: {
-        labels: months,
+        labels: buckets.map(b => b.label),
         datasets: [
-          { label: 'Gelir', data: sums.map(x => x[0]), borderColor: '#265940', backgroundColor: '#26594018', fill: true, tension: 0.38, borderWidth: 2, pointRadius: 3 },
-          { label: 'Gider', data: sums.map(x => x[1]), borderColor: '#e85f1c', backgroundColor: '#e85f1c10', fill: true, tension: 0.38, borderWidth: 2, pointRadius: 3 }
+          { label: 'Gelir', data: sums.map(x => x[0]), borderColor: '#265940', backgroundColor: 'rgba(38,89,64,0.14)', fill: true, tension: 0.4, borderWidth: 2.5, pointRadius: 3, pointHoverRadius: 5 },
+          { label: 'Gider', data: sums.map(x => x[1]), borderColor: '#e85f1c', backgroundColor: 'rgba(232,95,28,0.10)', fill: true, tension: 0.4, borderWidth: 2.5, pointRadius: 3, pointHoverRadius: 5 }
         ]
       },
-      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { grid: { display: false } }, y: { beginAtZero: true } } }
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { display: false },
+          tooltip: { backgroundColor: isDark ? '#102419' : '#173b29', padding: 10, cornerRadius: 10 }
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: tickColor } },
+          y: { beginAtZero: true, grid: { color: gridColor }, ticks: { color: tickColor } }
+        }
+      }
     });
 
     const types = ['Büyükbaş', 'Küçükbaş', 'Kanatlı'];
@@ -315,7 +468,7 @@
     });
     $('#animalLegend').innerHTML = types.map((t, i) => `<span class="legend-item"><i class="legend-dot" style="background:${['#265940', '#e85f1c', '#e7bd76'][i]}"></i>${t} ${vals[i]}</span>`).join('');
 
-    renderHeroSatelliteMap();
+
   }
 
   let heroSatelliteMap = null;
@@ -323,8 +476,8 @@
     const el = $('#heroSatelliteMap');
     if (!el || !window.L) return;
     const activeFarm = (state.farms || []).find(f => Number(f.id) === Number(state.active_farm_id)) || state.farms?.[0];
-    const lat = Number(activeFarm?.latitude || 38.8022212);
-    const lon = Number(activeFarm?.longitude || 26.9716884);
+    const lat = Number(activeFarm?.latitude || 40.1885);
+    const lon = Number(activeFarm?.longitude || 28.9784);
 
     if (heroSatelliteMap) {
       heroSatelliteMap.remove();
@@ -346,7 +499,7 @@
     (state.barns || []).forEach(b => {
       if (b.latitude && b.longitude) {
         L.circleMarker([Number(b.latitude), Number(b.longitude)], { radius: 6, color: '#e85f1c', fillColor: '#e85f1c', fillOpacity: 0.9 })
-          .addTo(heroSatelliteMap).bindTooltip(b.name);
+          .addTo(heroSatelliteMap).bindTooltip(ui.esc(b.name));
       }
     });
 
@@ -362,14 +515,23 @@
     setTimeout(() => { if (heroSatelliteMap) heroSatelliteMap.invalidateSize(); }, 120);
   }
 
+  let weatherVersion = 0;
   async function loadWeather() {
+    const version = ++weatherVersion;
+    for (const id of ['bwTemp','bwWind','bwHum','bmoTemp','bmoWind','bmoHum']) {
+      const node = document.getElementById(id);
+      if (node) node.textContent = '—';
+    }
+    $('#bwCondition').textContent = 'Hava durumu';
     const widget = $('#weatherWidget');
     const badge = $('#weatherQuickBadge');
     const activeFarm = (state.farms || []).find(f => Number(f.id) === Number(state.active_farm_id));
     if (activeFarm) $('#weatherLocLabel').textContent = `${activeFarm.name} (${activeFarm.city || 'Konum'})`;
 
     try {
+      widget.textContent = badge.textContent = 'Hava durumu yükleniyor…';
       const w = await api.request('weather');
+      if (version !== weatherVersion) return;
       if (!w.ok) {
         widget.innerHTML = `<div class="empty-state" style="padding:18px"><p>${ui.esc(w.error || 'Hava durumu alınamadı.')}</p></div>`;
         badge.textContent = w.error || 'Hava durumu kapalı';
@@ -389,11 +551,12 @@
           <small>${ui.esc(w.provider)}</small>
         </div>
         <div class="weather-days">
-          ${(w.daily || []).slice(0, 5).map(d => `<div class="weather-day"><b>${d.date.slice(5)}</b><br>${d.temp_min}° / ${d.temp_max}°<br><small>${d.precipitation} mm</small></div>`).join('')}
+          ${(w.daily || []).slice(0, 7).map(d => `<div class="weather-day"><b>${d.date.slice(5)}</b><br>${d.temp_min}° / ${d.temp_max}°<br><small>${d.precipitation} mm</small></div>`).join('')}
         </div>
         ${(w.alerts || []).map(a => `<div class="weather-alert">${ui.esc(a)}</div>`).join('')}
       `;
     } catch (_) {
+      if (version !== weatherVersion) return;
       widget.innerHTML = '<div class="empty-state" style="padding:18px"><p>Çevrimdışı modda hava durumu verisi alınamaz.</p></div>';
       badge.textContent = 'Hava durumu çevrimdışı';
     }
@@ -401,7 +564,7 @@
 
   function navigate(page) {
     currentPage = page;
-    document.querySelectorAll('.nav-link').forEach(a => a.classList.toggle('active', a.dataset.page === page));
+    document.querySelectorAll('.nav-link, .mobile-dock a').forEach(a => a.classList.toggle('active', a.dataset.page === page));
     $('#sidebar').classList.remove('open');
     if (page === 'dashboard') {
       $('#dashboardPage').classList.remove('hidden');
@@ -439,6 +602,10 @@
       showAuthScreen();
     };
 
+    window.addEventListener('cinar:unauthorized', () => {
+      showAuthScreen();
+    });
+
     document.addEventListener('click', (e) => {
       const nav = e.target.closest('[data-page]');
       if (nav) { e.preventDefault(); navigate(nav.dataset.page); }
@@ -447,7 +614,39 @@
       if (!e.target.closest('.global-search-wrap')) {
         $('#globalSearchResults').classList.add('hidden');
       }
+      if (!e.target.closest('.quick-add-wrap')) {
+        const qm = $('#quickAddMenu');
+        const qb = $('#quickAddBtn');
+        if (qm) qm.classList.add('hidden');
+        if (qb) qb.setAttribute('aria-expanded', 'false');
+      }
     });
+
+    const quickAddBtn = $('#quickAddBtn');
+    const quickAddMenu = $('#quickAddMenu');
+    if (quickAddBtn && quickAddMenu) {
+      quickAddBtn.onclick = (e) => {
+        e.stopPropagation();
+        const isHidden = quickAddMenu.classList.toggle('hidden');
+        quickAddBtn.setAttribute('aria-expanded', String(!isHidden));
+      };
+      quickAddMenu.querySelectorAll('[data-quick-action]').forEach(btn => {
+        btn.onclick = () => {
+          quickAddMenu.classList.add('hidden');
+          quickAddBtn.setAttribute('aria-expanded', 'false');
+          if (!state) return;
+          const act = btn.dataset.quickAction;
+          if (act === 'animal') modules.openAnimalModal(state, null, loadBootstrap);
+          else if (act === 'milk') modules.openStockModal(state, loadBootstrap, {
+            name: 'Günlük Süt Tankı', category: 'Süt / Ürün', unit: 'litre', amount: 120, min_limit: 40
+          });
+          else if (act === 'stock') modules.openStockModal(state, loadBootstrap);
+          else if (act === 'finance') modules.openFinanceModal(state, loadBootstrap);
+          else if (act === 'task') modules.openTaskModal(state, loadBootstrap);
+          else if (act === 'health') modules.openHealthModal(state, loadBootstrap);
+        };
+      });
+    }
 
     $('#farmSelector').onchange = async (e) => {
       api.setFarmId(e.target.value);
@@ -481,7 +680,32 @@
     $('#themeToggle').onclick = () => {
       document.body.classList.toggle('dark');
       localStorage.setItem('cinarTheme', document.body.classList.contains('dark') ? 'dark' : 'light');
+      if (state && currentPage === 'dashboard') drawCharts((state.animals || []).filter(a => (a.status || 'aktif') === 'aktif'), state.transactions || []);
     };
+    const openPalette = () => {
+      if (window.CinarComponents) {
+        window.CinarComponents.openCommandPalette({ state, navigate, modules, reload: loadBootstrap });
+      }
+    };
+    ['#openCmdPaletteBtn', '#heroCmdBtn', '#mobileDockCmdBtn'].forEach(sel => {
+      const btn = $(sel);
+      if (btn) btn.onclick = openPalette;
+    });
+    const exportCsvBtn = $('#exportCsvBtn');
+    if (exportCsvBtn) {
+      exportCsvBtn.onclick = () => {
+        if (window.CinarComponents) {
+          window.CinarComponents.exportTableToCsv(`akilli-ciftlik-${currentPage}-${new Date().toISOString().slice(0, 10)}.csv`);
+        }
+      };
+    }
+    if (window.CinarComponents) {
+      window.CinarComponents.initKeyboardShortcuts({
+        onPalette: openPalette,
+        onTheme: () => $('#themeToggle')?.click(),
+        onDashboard: () => navigate('dashboard'),
+      });
+    }
     $('#menuToggle').onclick = () => $('#sidebar').classList.toggle('open');
     $('#sidebarCollapseBtn').onclick = () => $('#sidebar').classList.toggle('collapsed');
     $('#refreshWeatherBtn').onclick = loadWeather;
@@ -557,6 +781,64 @@
   window._cinarEditFarm = (id) => {
     const f = (state.farms || []).find(x => Number(x.id) === Number(id));
     if (f) modules.openFarmModal(f, loadBootstrap);
+  };
+  window._cinarEditField = (id) => {
+    const f = (state.fields || []).find(x => Number(x.id) === Number(id));
+    if (f) modules.openFieldModal(f, loadBootstrap);
+  };
+  window._cinarEditCrop = (id) => {
+    const c = (state.crops || []).find(x => Number(x.id) === Number(id));
+    if (c) modules.openCropModal(state, loadBootstrap, c);
+  };
+  window._cinarEditAnimal = (id) => {
+    const a = (state.animals || []).find(x => Number(x.id) === Number(id));
+    if (a) modules.openAnimalModal(state, a, loadBootstrap);
+  };
+  window._cinarEditBarn = (id) => {
+    const b = (state.barns || []).find(x => Number(x.id) === Number(id));
+    if (b) modules.openBarnModal(loadBootstrap, b);
+  };
+  window._cinarEditStock = (id) => {
+    const s = (state.stock_items || []).find(x => Number(x.id) === Number(id));
+    if (s) modules.openStockModal(state, loadBootstrap, s);
+  };
+  window._cinarQuickStockMove = (id, moveType) => {
+    modules.openStockMovementModal(state, loadBootstrap, { stock_item_id: id, movement_type: moveType });
+  };
+  window._cinarEditEquipment = (id) => {
+    const eq = (state.equipment || []).find(x => Number(x.id) === Number(id));
+    if (eq) modules.openEquipmentModal(state, loadBootstrap, eq);
+  };
+  window._cinarEditTask = (id) => {
+    const t = (state.tasks || []).find(x => Number(x.id) === Number(id));
+    if (t) modules.openTaskModal(state, loadBootstrap, t);
+  };
+  window._cinarEditOrder = (id) => {
+    const o = (state.orders || []).find(x => Number(x.id) === Number(id));
+    if (o) modules.openOrderModal(state, loadBootstrap, o);
+  };
+  window._cinarPayDebt = (id) => {
+    const d = (state.debts || []).find(x => Number(x.id) === Number(id));
+    if (!d) return;
+    const remaining = Math.max(0, Number(d.amount || 0) - Number(d.paid_amount || 0));
+    ui.openFormDialog({
+      kicker: 'CARİ İŞLEM',
+      title: `${d.record_type === 'borc' ? 'Borç Ödemesi' : 'Alacak Tahsilatı'}: ${d.party_name}`,
+      fieldsHtml: `<div class="form-grid-2">
+        ${ui.renderField({ name: 'pay_amount', label: 'Ödenen / Tahsil Edilen Tutar (₺)', type: 'number', value: String(remaining), required: true })}
+        ${ui.renderField({ name: 'payment_method', label: 'Ödeme Yöntemi', type: 'select', options: ['Havale / EFT', 'Nakit', 'Kredi Kartı'] })}
+      </div>`,
+      onSubmit: async (fd) => {
+        await api.request(`debts/${id}/pay`, { method: 'POST', bodyObj: Object.fromEntries(fd.entries()) });
+        ui.toast('Cari işlem kaydedildi ve finansa işlendi.');
+        loadBootstrap();
+      }
+    });
+  };
+  window._cinarReadAllNotifs = async () => {
+    await api.request('notifications/read-all', { method: 'POST' });
+    ui.toast('Tüm bildirimler okundu işaretlendi.');
+    loadBootstrap();
   };
 
   window._cinarTransferAnimal = (animalId) => {

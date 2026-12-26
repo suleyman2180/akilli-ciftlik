@@ -16,6 +16,7 @@ if ($route === 'stock' && $method === 'GET') {
     ]);
 }
 if ($route === 'stock' && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
     $b = Security::readJsonBody();
     $name = Security::cleanString($b['name'] ?? '', 180);
     if ($name === '') {
@@ -48,6 +49,7 @@ if ($route === 'stock' && $method === 'POST') {
     Security::jsonResponse(['ok' => true, 'item' => $item], 201);
 }
 if ($route === 'stock-movements' && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
     $b = Security::readJsonBody();
     $itemId = (int)($b['stock_item_id'] ?? 0);
     $stockItem = assertFarmRecord($db, 'stock_items', $itemId, $farmId);
@@ -85,11 +87,45 @@ if ($route === 'stock-movements' && $method === 'POST') {
     }
     Security::jsonResponse(['ok' => true, 'movement' => $mov, 'new_amount' => $newAmt], 201);
 }
-if (preg_match('#^stock/(\d+)$#', $route, $m) && $method === 'DELETE') {
+if (preg_match('#^stock/(\d+)$#', $route, $m)) {
     $id = (int)$m[1];
     assertFarmRecord($db, 'stock_items', $id, $farmId);
-    $db->delete('stock_items', $id);
-    Security::jsonResponse(['ok' => true]);
+    if ($method === 'PUT' || $method === 'PATCH') {
+        Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
+        $b = Security::readJsonBody();
+        $allowed = [
+            'warehouse_id', 'name', 'category', 'amount', 'unit',
+            'min_limit', 'unit_cost', 'expiry_date', 'daily_consumption', 'notes',
+        ];
+        $upd = array_intersect_key($b, array_flip($allowed));
+        if (isset($upd['name'])) {
+            $upd['name'] = Security::cleanString($upd['name'], 180);
+            if ($upd['name'] === '') {
+                Security::errorResponse('Ürün adı boş olamaz.');
+            }
+        }
+        foreach (['amount', 'min_limit', 'unit_cost', 'daily_consumption'] as $numField) {
+            if (isset($upd[$numField])) {
+                $upd[$numField] = max(0, (float)$upd[$numField]);
+            }
+        }
+        if (array_key_exists('warehouse_id', $upd)) {
+            $upd['warehouse_id'] = $upd['warehouse_id'] !== '' && $upd['warehouse_id'] !== null ? (int)$upd['warehouse_id'] : null;
+        }
+        if (array_key_exists('expiry_date', $upd) && $upd['expiry_date'] === '') {
+            $upd['expiry_date'] = null;
+        }
+        $item = $db->update('stock_items', $id, $upd);
+        Security::jsonResponse(['ok' => true, 'item' => $item]);
+    }
+    if ($method === 'DELETE') {
+        Auth::requireRole($currentUser, ['admin', 'manager']);
+        foreach ($db->all('stock_movements', ['farm_id' => $farmId, 'stock_item_id' => $id]) as $sm) {
+            $db->delete('stock_movements', (int)$sm['id']);
+        }
+        $db->delete('stock_items', $id);
+        Security::jsonResponse(['ok' => true]);
+    }
 }
 
 // --- FİNANS VE MUHASEBE ---
@@ -101,6 +137,7 @@ if ($route === 'finance' && $method === 'GET') {
     ]);
 }
 if ($route === 'finance' && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
     $b = Security::readJsonBody();
     $amount = (float)($b['amount'] ?? 0);
     if ($amount <= 0) {
@@ -149,12 +186,18 @@ if ($route === 'finance' && $method === 'POST') {
     Security::jsonResponse(['ok' => true, 'item' => $item], 201);
 }
 if ($route === 'debts' && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
     $b = Security::readJsonBody();
+    $partyName = Security::cleanString($b['party_name'] ?? '', 180);
+    $amount = max(0, (float)($b['amount'] ?? 0));
+    if ($partyName === '' || $amount <= 0) {
+        Security::errorResponse('Kişi/firma adı ve sıfırdan büyük tutar zorunludur.');
+    }
     $item = $db->insert('debts_receivables', [
         'farm_id' => $farmId,
         'record_type' => ($b['record_type'] ?? 'alacak') === 'borc' ? 'borc' : 'alacak',
-        'party_name' => Security::cleanString($b['party_name'] ?? '', 180),
-        'amount' => max(0, (float)($b['amount'] ?? 0)),
+        'party_name' => $partyName,
+        'amount' => $amount,
         'paid_amount' => max(0, (float)($b['paid_amount'] ?? 0)),
         'due_date' => $b['due_date'] ?: null,
         'status' => Security::cleanString($b['status'] ?? 'acik', 30),
@@ -162,7 +205,47 @@ if ($route === 'debts' && $method === 'POST') {
     ]);
     Security::jsonResponse(['ok' => true, 'item' => $item], 201);
 }
+if (preg_match('#^debts/(\d+)/pay$#', $route, $m) && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
+    $id = (int)$m[1];
+    $debt = assertFarmRecord($db, 'debts_receivables', $id, $farmId);
+    $remaining = max(0.0, (float)$debt['amount'] - (float)($debt['paid_amount'] ?? 0));
+    if ($remaining <= 0) {
+        Security::errorResponse('Bu cari kayıt zaten tamamen kapatılmış.');
+    }
+    $b = Security::readJsonBody();
+    $pay = isset($b['pay_amount']) && (float)$b['pay_amount'] > 0 ? min($remaining, (float)$b['pay_amount']) : $remaining;
+    $newPaid = (float)($debt['paid_amount'] ?? 0) + $pay;
+    $newStatus = $newPaid >= (float)$debt['amount'] - 0.01 ? 'kapandi' : 'kismi';
+    $updated = $db->update('debts_receivables', $id, [
+        'paid_amount' => $newPaid,
+        'status' => $newStatus,
+    ]);
+    $isReceivable = ($debt['record_type'] ?? 'alacak') === 'alacak';
+    $db->insert('finance_transactions', [
+        'farm_id' => $farmId,
+        'tx_type' => $isReceivable ? 'Gelir' : 'Gider',
+        'category' => $isReceivable ? 'Alacak Tahsilatı' : 'Borç Ödemesi',
+        'amount' => $pay,
+        'tx_date' => date('Y-m-d'),
+        'description' => ($isReceivable ? 'Tahsilat: ' : 'Ödeme: ') . $debt['party_name'],
+        'payment_method' => Security::cleanString($b['payment_method'] ?? 'Havale / EFT', 80),
+        'related_type' => 'debt',
+        'related_id' => $id,
+        'idempotency_key' => 'debt-pay-' . $id . '-' . round($newPaid, 2),
+    ]);
+    $db->audit($farmId, (int)$currentUser['id'], 'debt_pay', 'debts_receivables', $id, ['pay' => $pay]);
+    Security::jsonResponse(['ok' => true, 'item' => $updated]);
+}
+if (preg_match('#^debts/(\d+)$#', $route, $m) && $method === 'DELETE') {
+    Auth::requireRole($currentUser, ['admin', 'manager']);
+    $id = (int)$m[1];
+    assertFarmRecord($db, 'debts_receivables', $id, $farmId);
+    $db->delete('debts_receivables', $id);
+    Security::jsonResponse(['ok' => true]);
+}
 if (preg_match('#^finance/(\d+)$#', $route, $m) && $method === 'DELETE') {
+    Auth::requireRole($currentUser, ['admin', 'manager']);
     $id = (int)$m[1];
     assertFarmRecord($db, 'finance_transactions', $id, $farmId);
     $db->delete('finance_transactions', $id);
@@ -178,10 +261,15 @@ if ($route === 'equipment' && $method === 'GET') {
     ]);
 }
 if ($route === 'equipment' && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
     $b = Security::readJsonBody();
+    $name = Security::cleanString($b['name'] ?? '', 180);
+    if ($name === '') {
+        Security::errorResponse('Ekipman adı zorunludur.');
+    }
     $item = $db->insert('equipment', [
         'farm_id' => $farmId,
-        'name' => Security::cleanString($b['name'] ?? '', 180),
+        'name' => $name,
         'category' => Security::cleanString($b['category'] ?? 'tarim_makinesi', 40),
         'brand_model' => Security::cleanString($b['brand_model'] ?? '', 160),
         'plate_or_serial' => Security::cleanString($b['plate_or_serial'] ?? '', 100),
@@ -195,14 +283,19 @@ if ($route === 'equipment' && $method === 'POST') {
     Security::jsonResponse(['ok' => true, 'item' => $item], 201);
 }
 if ($route === 'equipment-maintenance' && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
     $b = Security::readJsonBody();
     $eqId = (int)($b['equipment_id'] ?? 0);
     assertFarmRecord($db, 'equipment', $eqId, $farmId);
+    $desc = Security::cleanString($b['description'] ?? '', 255);
+    if ($desc === '') {
+        Security::errorResponse('Bakım açıklaması zorunludur.');
+    }
     $item = $db->insert('equipment_maintenance', [
         'farm_id' => $farmId,
         'equipment_id' => $eqId,
         'maintenance_date' => $b['maintenance_date'] ?: date('Y-m-d'),
-        'description' => Security::cleanString($b['description'] ?? '', 255),
+        'description' => $desc,
         'cost' => max(0, (float)($b['cost'] ?? 0)),
         'next_date' => $b['next_date'] ?: null,
     ]);
@@ -211,19 +304,58 @@ if ($route === 'equipment-maintenance' && $method === 'POST') {
     }
     Security::jsonResponse(['ok' => true, 'item' => $item], 201);
 }
-if (preg_match('#^equipment/(\d+)$#', $route, $m) && $method === 'DELETE') {
+if (preg_match('#^equipment/(\d+)$#', $route, $m)) {
     $id = (int)$m[1];
     assertFarmRecord($db, 'equipment', $id, $farmId);
-    $db->delete('equipment', $id);
-    Security::jsonResponse(['ok' => true]);
+    if ($method === 'PUT' || $method === 'PATCH') {
+        Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
+        $b = Security::readJsonBody();
+        $allowed = [
+            'name', 'category', 'brand_model', 'plate_or_serial', 'purchase_date',
+            'purchase_price', 'assigned_field_id', 'next_maintenance_date', 'photo_url', 'status', 'notes',
+        ];
+        $upd = array_intersect_key($b, array_flip($allowed));
+        if (isset($upd['name'])) {
+            $upd['name'] = Security::cleanString($upd['name'], 180);
+            if ($upd['name'] === '') {
+                Security::errorResponse('Ekipman adı boş olamaz.');
+            }
+        }
+        foreach (['purchase_date', 'next_maintenance_date'] as $df) {
+            if (array_key_exists($df, $upd) && $upd[$df] === '') {
+                $upd[$df] = null;
+            }
+        }
+        if (array_key_exists('assigned_field_id', $upd)) {
+            $upd['assigned_field_id'] = $upd['assigned_field_id'] !== '' && $upd['assigned_field_id'] !== null ? (int)$upd['assigned_field_id'] : null;
+        }
+        if (array_key_exists('purchase_price', $upd)) {
+            $upd['purchase_price'] = $upd['purchase_price'] !== '' && $upd['purchase_price'] !== null ? max(0, (float)$upd['purchase_price']) : null;
+        }
+        $item = $db->update('equipment', $id, $upd);
+        Security::jsonResponse(['ok' => true, 'item' => $item]);
+    }
+    if ($method === 'DELETE') {
+        Auth::requireRole($currentUser, ['admin', 'manager']);
+        foreach ($db->all('equipment_maintenance', ['farm_id' => $farmId, 'equipment_id' => $id]) as $em) {
+            $db->delete('equipment_maintenance', (int)$em['id']);
+        }
+        $db->delete('equipment', $id);
+        Security::jsonResponse(['ok' => true]);
+    }
 }
 
 // --- ÇALIŞANLAR VE GÖREVLER ---
 if ($route === 'employees' && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager']);
     $b = Security::readJsonBody();
+    $fullName = Security::cleanString($b['full_name'] ?? '', 160);
+    if ($fullName === '') {
+        Security::errorResponse('Ad soyad zorunludur.');
+    }
     $item = $db->insert('employees', [
         'farm_id' => $farmId,
-        'full_name' => Security::cleanString($b['full_name'] ?? '', 160),
+        'full_name' => $fullName,
         'role_title' => Security::cleanString($b['role_title'] ?? '', 120),
         'phone' => Security::cleanString($b['phone'] ?? '', 40),
         'salary' => isset($b['salary']) && $b['salary'] !== '' ? (float)$b['salary'] : null,
@@ -233,10 +365,15 @@ if ($route === 'employees' && $method === 'POST') {
     Security::jsonResponse(['ok' => true, 'item' => $item], 201);
 }
 if ($route === 'tasks' && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
     $b = Security::readJsonBody();
+    $title = Security::cleanString($b['title'] ?? '', 200);
+    if ($title === '') {
+        Security::errorResponse('Görev başlığı zorunludur.');
+    }
     $item = $db->insert('tasks', [
         'farm_id' => $farmId,
-        'title' => Security::cleanString($b['title'] ?? '', 200),
+        'title' => $title,
         'description' => Security::cleanString($b['description'] ?? '', 1000),
         'due_date' => $b['due_date'] ?: date('Y-m-d'),
         'status' => Security::cleanString($b['status'] ?? 'Bekliyor', 40),
@@ -251,14 +388,24 @@ if (preg_match('#^tasks/(\d+)$#', $route, $m)) {
     $id = (int)$m[1];
     assertFarmRecord($db, 'tasks', $id, $farmId);
     if ($method === 'PUT' || $method === 'PATCH') {
+        Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
         $b = Security::readJsonBody();
-        if (($b['status'] ?? '') === 'Tamamlandı') {
-            $b['completed_at'] = date('Y-m-d H:i:s');
+        $allowed = ['title', 'description', 'due_date', 'status', 'priority', 'employee_id', 'related_type', 'related_id'];
+        $upd = array_intersect_key($b, array_flip($allowed));
+        if (isset($upd['title'])) {
+            $upd['title'] = Security::cleanString($upd['title'], 200);
+            if ($upd['title'] === '') {
+                Security::errorResponse('Görev başlığı boş olamaz.');
+            }
         }
-        $item = $db->update('tasks', $id, $b);
+        if (($upd['status'] ?? '') === 'Tamamlandı') {
+            $upd['completed_at'] = date('Y-m-d H:i:s');
+        }
+        $item = $db->update('tasks', $id, $upd);
         Security::jsonResponse(['ok' => true, 'item' => $item]);
     }
     if ($method === 'DELETE') {
+        Auth::requireRole($currentUser, ['admin', 'manager']);
         $db->delete('tasks', $id);
         Security::jsonResponse(['ok' => true]);
     }
@@ -266,11 +413,16 @@ if (preg_match('#^tasks/(\d+)$#', $route, $m)) {
 
 // --- MÜŞTERİLER & TEDARİKÇİLER ---
 if ($route === 'contacts' && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
     $b = Security::readJsonBody();
+    $name = Security::cleanString($b['name'] ?? '', 180);
+    if ($name === '') {
+        Security::errorResponse('Ad / firma adı zorunludur.');
+    }
     $item = $db->insert('contacts', [
         'farm_id' => $farmId,
         'contact_type' => Security::cleanString($b['contact_type'] ?? 'musteri', 30),
-        'name' => Security::cleanString($b['name'] ?? '', 180),
+        'name' => $name,
         'phone' => Security::cleanString($b['phone'] ?? '', 40),
         'email' => Security::cleanString($b['email'] ?? '', 180),
         'address' => Security::cleanString($b['address'] ?? '', 400),
@@ -280,6 +432,7 @@ if ($route === 'contacts' && $method === 'POST') {
     Security::jsonResponse(['ok' => true, 'item' => $item], 201);
 }
 if (preg_match('#^contacts/(\d+)$#', $route, $m) && $method === 'DELETE') {
+    Auth::requireRole($currentUser, ['admin', 'manager']);
     $id = (int)$m[1];
     assertFarmRecord($db, 'contacts', $id, $farmId);
     $db->delete('contacts', $id);
@@ -288,15 +441,37 @@ if (preg_match('#^contacts/(\d+)$#', $route, $m) && $method === 'DELETE') {
 
 // --- SATIŞ VE SİPARİŞLER ---
 if ($route === 'orders' && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
     $b = Security::readJsonBody();
+    $customerName = Security::cleanString($b['customer_name'] ?? $b['customer'] ?? '', 180);
+    $itemSummary = Security::cleanString($b['item_summary'] ?? $b['animal'] ?? '', 255);
+    if ($customerName === '' || $itemSummary === '') {
+        Security::errorResponse('Müşteri adı ve ürün/hayvan özeti zorunludur.');
+    }
     $amount = max(0, (float)($b['amount'] ?? 0));
     $status = Security::cleanString($b['status'] ?? 'Taslak', 40);
+
+    // ÖNCE stok kontrolünü yap; yetersiz stokta yetim sipariş kaydı oluşturulmasın
+    $stockItem = null;
+    $stockQty = 0.0;
+    if (!empty($b['stock_item_id']) && !empty($b['quantity'])) {
+        $stId = (int)$b['stock_item_id'];
+        $stockQty = (float)$b['quantity'];
+        if ($stockQty <= 0) {
+            Security::errorResponse('Düşülecek stok miktarı sıfırdan büyük olmalıdır.');
+        }
+        $stockItem = assertFarmRecord($db, 'stock_items', $stId, $farmId);
+        if ($stockQty > (float)$stockItem['amount']) {
+            Security::errorResponse("Yetersiz stok: {$stockItem['name']} (Mevcut: {$stockItem['amount']} {$stockItem['unit']}, Satış: {$stockQty}).");
+        }
+    }
+
     $item = $db->insert('orders', [
         'farm_id' => $farmId,
         'contact_id' => !empty($b['contact_id']) ? (int)$b['contact_id'] : null,
-        'customer_name' => Security::cleanString($b['customer_name'] ?? $b['customer'] ?? '', 180),
+        'customer_name' => $customerName,
         'order_type' => Security::cleanString($b['order_type'] ?? 'hayvan_satisi', 40),
-        'item_summary' => Security::cleanString($b['item_summary'] ?? $b['animal'] ?? '', 255),
+        'item_summary' => $itemSummary,
         'amount' => $amount,
         'paid_amount' => max(0, (float)($b['paid_amount'] ?? 0)),
         'status' => $status,
@@ -305,20 +480,13 @@ if ($route === 'orders' && $method === 'POST') {
         'finance_synced' => 0,
         'notes' => Security::cleanString($b['notes'] ?? '', 500),
     ]);
-    // Kontrollü stok düşme: hasat satışı için stok kalemi seçilmişse negatif stok engeliyle düş
-    if (!empty($b['stock_item_id']) && !empty($b['quantity'])) {
-        $stId = (int)$b['stock_item_id'];
-        $qty = (float)$b['quantity'];
-        $stItem = assertFarmRecord($db, 'stock_items', $stId, $farmId);
-        if ($qty > (float)$stItem['amount']) {
-            Security::errorResponse("Yetersiz stok: {$stItem['name']} (Mevcut: {$stItem['amount']} {$stItem['unit']}, Satış: {$qty}).");
-        }
-        $db->update('stock_items', $stId, ['amount' => (float)$stItem['amount'] - $qty]);
+    if ($stockItem !== null) {
+        $db->update('stock_items', (int)$stockItem['id'], ['amount' => (float)$stockItem['amount'] - $stockQty]);
         $db->insert('stock_movements', [
             'farm_id' => $farmId,
-            'stock_item_id' => $stId,
+            'stock_item_id' => (int)$stockItem['id'],
             'movement_type' => 'cikis',
-            'quantity' => $qty,
+            'quantity' => $stockQty,
             'movement_date' => $item['order_date'],
             'notes' => "Sipariş #{$item['id']} satışı: {$item['customer_name']}",
         ]);
@@ -345,8 +513,17 @@ if (preg_match('#^orders/(\d+)$#', $route, $m)) {
     $id = (int)$m[1];
     $existing = assertFarmRecord($db, 'orders', $id, $farmId);
     if ($method === 'PUT' || $method === 'PATCH') {
+        Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
         $b = Security::readJsonBody();
-        $item = $db->update('orders', $id, $b);
+        $allowed = [
+            'contact_id', 'customer_name', 'order_type', 'item_summary',
+            'amount', 'paid_amount', 'status', 'order_date', 'delivery_date', 'notes',
+        ];
+        $upd = array_intersect_key($b, array_flip($allowed));
+        if (isset($upd['amount'])) {
+            $upd['amount'] = max(0, (float)$upd['amount']);
+        }
+        $item = $db->update('orders', $id, $upd);
         $newStatus = $item['status'] ?? '';
         if (in_array($newStatus, ['Onaylandı', 'Teslim edildi'], true) && !(int)($item['finance_synced'] ?? 0) && (float)$item['amount'] > 0) {
             $db->insert('finance_transactions', [
@@ -366,6 +543,7 @@ if (preg_match('#^orders/(\d+)$#', $route, $m)) {
         Security::jsonResponse(['ok' => true, 'item' => $item]);
     }
     if ($method === 'DELETE') {
+        Auth::requireRole($currentUser, ['admin', 'manager']);
         $db->delete('orders', $id);
         Security::jsonResponse(['ok' => true]);
     }
@@ -376,6 +554,7 @@ if ($route === 'feed-recipes' && $method === 'GET') {
     Security::jsonResponse(['ok' => true, 'items' => $db->all('feed_recipes', ['farm_id' => $farmId])]);
 }
 if ($route === 'feed-recipes' && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
     $b = Security::readJsonBody();
     $name = Security::cleanString($b['name'] ?? '', 180);
     if ($name === '') {
@@ -396,6 +575,7 @@ if ($route === 'feed-recipes' && $method === 'POST') {
     Security::jsonResponse(['ok' => true, 'item' => $item], 201);
 }
 if (preg_match('#^feed-recipes/(\d+)/apply$#', $route, $m) && $method === 'POST') {
+    Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
     $id = (int)$m[1];
     $recipe = assertFarmRecord($db, 'feed_recipes', $id, $farmId);
     $b = Security::readJsonBody();
@@ -440,6 +620,7 @@ if (preg_match('#^feed-recipes/(\d+)/apply$#', $route, $m) && $method === 'POST'
     Security::jsonResponse(['ok' => true, 'total_cost' => $totalCost, 'deducted_count' => count($deductions)]);
 }
 if (preg_match('#^feed-recipes/(\d+)$#', $route, $m) && $method === 'DELETE') {
+    Auth::requireRole($currentUser, ['admin', 'manager']);
     $id = (int)$m[1];
     assertFarmRecord($db, 'feed_recipes', $id, $farmId);
     $db->delete('feed_recipes', $id);

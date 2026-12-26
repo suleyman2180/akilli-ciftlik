@@ -143,6 +143,9 @@ window.CinarAPI = (() => {
       });
       const data = await res.json().catch(() => ({ ok: false, error: 'Sunucu yanıtı okunamadı' }));
       if (!res.ok) {
+        if (res.status === 401 && route !== 'auth/login' && route !== 'auth/session') {
+          window.dispatchEvent(new CustomEvent('cinar:unauthorized'));
+        }
         throw new Error(data.error || `HTTP ${res.status}`);
       }
       return data;

@@ -95,10 +95,187 @@ class Security
 
         return [
             'path' => 'uploads/' . $subDir . '/' . $safeName,
+            'url' => 'uploads/' . $subDir . '/' . $safeName,
             'mime' => $mime,
             'size' => (int)$file['size'],
             'original_name' => basename((string)($file['name'] ?? $safeName)),
         ];
+    }
+
+    /**
+     * Harici URL doğrulaması (SSRF koruması)
+     */
+    public static function validateExternalUrl(string $url, bool $allowLocal = false): array
+    {
+        $url = trim($url);
+        if ($url === '' || !filter_var($url, FILTER_VALIDATE_URL)) {
+            return ['ok' => false, 'error' => 'Geçersiz API URL formatı.'];
+        }
+        $parts = parse_url($url);
+        if (!is_array($parts)) {
+            return ['ok' => false, 'error' => 'URL ayrıştırılamadı.'];
+        }
+        $scheme = strtolower((string)($parts['scheme'] ?? ''));
+        if (!in_array($scheme, ['http', 'https'], true)) {
+            return ['ok' => false, 'error' => 'Yalnızca HTTP/HTTPS protokollerine izin verilir.'];
+        }
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            return ['ok' => false, 'error' => 'URL içinde kimlik bilgisi kullanılamaz.'];
+        }
+        $host = strtolower(trim((string)($parts['host'] ?? ''), '[]'));
+        if ($host === '' || in_array($host, ['metadata.google.internal', 'metadata.goog', '0.0.0.0'], true)) {
+            return ['ok' => false, 'error' => 'Engellenmiş veya geçersiz hedef sunucu.'];
+        }
+
+        $ips = filter_var($host, FILTER_VALIDATE_IP) ? [$host] : (gethostbynamel($host) ?: []);
+        foreach ($ips as $ip) {
+            if (self::isBlockedIp($ip, $allowLocal)) {
+                return ['ok' => false, 'error' => 'Özel ağ veya yerel hedef adreslere istek engellendi.'];
+            }
+        }
+        if (!$ips && !$allowLocal && ($host === 'localhost' || str_ends_with($host, '.local') || str_ends_with($host, '.internal'))) {
+            return ['ok' => false, 'error' => 'Yerel/dahili alan adlarına istek engellendi.'];
+        }
+
+        return ['ok' => true, 'url' => $url];
+    }
+
+    private static function isBlockedIp(string $ip, bool $allowLocal): bool
+    {
+        // Cloud metadata ve link-local adreslerini her zaman engelle
+        if (str_starts_with($ip, '169.254.') || str_starts_with($ip, '0.') || str_starts_with(strtolower($ip), 'fe80:')) {
+            return true;
+        }
+        if ($allowLocal) {
+            return false;
+        }
+        return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false;
+    }
+
+    /**
+     * API anahtarları için AES-256-GCM şifreleme
+     */
+    public static function encryptSecret(string $plain, string $secret): string
+    {
+        if ($plain === '' || str_starts_with($plain, 'enc:v1:')) {
+            return $plain;
+        }
+        if (!function_exists('openssl_encrypt') || $secret === '') {
+            return $plain;
+        }
+        $key = hash('sha256', $secret, true);
+        $iv = random_bytes(12);
+        $tag = '';
+        $cipher = openssl_encrypt($plain, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
+        if ($cipher === false || $tag === '') {
+            return $plain;
+        }
+        return 'enc:v1:' . base64_encode($iv . $tag . $cipher);
+    }
+
+    public static function decryptSecret(string $stored, string $secret): string
+    {
+        if (!str_starts_with($stored, 'enc:v1:')) {
+            return $stored;
+        }
+        if (!function_exists('openssl_decrypt') || $secret === '') {
+            return '';
+        }
+        $raw = base64_decode(substr($stored, 7), true);
+        if ($raw === false || strlen($raw) <= 28) {
+            return '';
+        }
+        $iv = substr($raw, 0, 12);
+        $tag = substr($raw, 12, 16);
+        $cipher = substr($raw, 28);
+        $key = hash('sha256', $secret, true);
+        $plain = openssl_decrypt($cipher, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
+        return $plain === false ? '' : $plain;
+    }
+
+    /**
+     * Kalıcı dosya kilitlemeli hız sınırı (Rate Limiting)
+     */
+    public static function checkRateLimit(string $storageDir, string $key, int $maxAttempts = 5, int $windowSec = 900): array
+    {
+        $path = rtrim($storageDir, '/') . '/rate_limits.json';
+        $now = time();
+        $allowed = true;
+        $retryAfter = 0;
+
+        self::mutateRateLimits($path, $now, $windowSec, function (&$data) use ($key, $maxAttempts, $now, $windowSec, &$allowed, &$retryAfter) {
+            $entry = $data[$key] ?? null;
+            if (is_array($entry) && ($entry['count'] ?? 0) >= $maxAttempts) {
+                $expires = (int)($entry['first_at'] ?? $now) + $windowSec;
+                if ($expires > $now) {
+                    $allowed = false;
+                    $retryAfter = $expires - $now;
+                } else {
+                    unset($data[$key]);
+                }
+            }
+        });
+
+        return ['allowed' => $allowed, 'retry_after' => $retryAfter];
+    }
+
+    public static function recordRateLimitFailure(string $storageDir, string $key, int $windowSec = 900): void
+    {
+        $path = rtrim($storageDir, '/') . '/rate_limits.json';
+        $now = time();
+        self::mutateRateLimits($path, $now, $windowSec, function (&$data) use ($key, $now, $windowSec) {
+            $entry = $data[$key] ?? null;
+            if (!is_array($entry) || ((int)($entry['first_at'] ?? 0) + $windowSec) <= $now) {
+                $data[$key] = ['count' => 1, 'first_at' => $now, 'last_at' => $now];
+            } else {
+                $data[$key]['count'] = (int)$entry['count'] + 1;
+                $data[$key]['last_at'] = $now;
+            }
+        });
+    }
+
+    public static function clearRateLimit(string $storageDir, string $key): void
+    {
+        $path = rtrim($storageDir, '/') . '/rate_limits.json';
+        if (!is_file($path)) {
+            return;
+        }
+        self::mutateRateLimits($path, time(), 900, function (&$data) use ($key) {
+            unset($data[$key]);
+        });
+    }
+
+    private static function mutateRateLimits(string $path, int $now, int $windowSec, callable $fn): void
+    {
+        $dir = dirname($path);
+        if (!is_dir($dir)) {
+            mkdir($dir, 0775, true);
+        }
+        $fp = fopen($path, 'c+');
+        if (!$fp) {
+            return;
+        }
+        flock($fp, LOCK_EX);
+        try {
+            $raw = stream_get_contents($fp);
+            $data = json_decode($raw ?: '{}', true);
+            if (!is_array($data)) {
+                $data = [];
+            }
+            foreach ($data as $k => $v) {
+                if (!is_array($v) || ((int)($v['last_at'] ?? 0) + $windowSec) <= $now) {
+                    unset($data[$k]);
+                }
+            }
+            $fn($data);
+            ftruncate($fp, 0);
+            rewind($fp);
+            fwrite($fp, json_encode($data, JSON_UNESCAPED_UNICODE));
+            fflush($fp);
+        } finally {
+            flock($fp, LOCK_UN);
+            fclose($fp);
+        }
     }
 
     public static function cleanString(mixed $val, int $maxLen = 500): string

@@ -115,7 +115,12 @@ class AiService
                     'fallback' => true,
                 ];
             }
-            Security::errorResponse($res['error'], 502);
+            return [
+                'ok' => false,
+                'configured' => true,
+                'status' => 502,
+                'error' => $res['error'],
+            ];
         }
 
         $rawText = $res['text'];
@@ -309,14 +314,22 @@ class AiService
 
     private function httpPost(array $creds, array $payload, int $timeout): array
     {
+        $allowLocal = in_array(strtolower((string)cfg('AI_ALLOW_LOCAL', '0')), ['1', 'true', 'yes'], true);
+        $urlCheck = Security::validateExternalUrl($creds['api_url'], $allowLocal);
+        if (!$urlCheck['ok']) {
+            return ['ok' => false, 'code' => 400, 'error' => $urlCheck['error']];
+        }
+
         $body = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
 
-        $ch = curl_init($creds['api_url']);
+        $ch = curl_init($urlCheck['url']);
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_CONNECTTIMEOUT => 10,
             CURLOPT_TIMEOUT => $timeout,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
             CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4, // IPv6 zaman aşımı beklemesini önler
             CURLOPT_ENCODING => '',
             CURLOPT_HTTPHEADER => [

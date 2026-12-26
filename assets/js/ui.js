@@ -11,6 +11,10 @@ window.CinarUI = (() => {
   }).format(Number(n || 0));
 
   function toast(msg, duration = 2600) {
+    if (window.CinarComponents && typeof window.CinarComponents.showRichToast === 'function') {
+      window.CinarComponents.showRichToast(msg, 'success', duration);
+      return;
+    }
     const el = document.getElementById('toast');
     if (!el) return;
     el.textContent = msg;

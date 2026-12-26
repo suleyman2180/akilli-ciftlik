@@ -11,43 +11,44 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css" crossorigin="">
   <link rel="stylesheet" href="style.css?v=20261219c">
-  <link rel="stylesheet" href="assets/css/extended.css?v=20261219c">
+  <link rel="stylesheet" href="assets/css/extended.css?v=20261226a">
+  <link rel="stylesheet" href="assets/css/design-system.css?v=20261226a">
   <script src="https://cdn.jsdelivr.net/npm/chart.js" defer></script>
   <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js" defer></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
   <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js" crossorigin="" defer></script>
+  <link rel="stylesheet" href="assets/css/agenda.css">
 </head>
 <body>
 
 <div id="authScreen" class="auth-screen hidden">
-  <div class="auth-card">
+  <div class="auth-card"><div class="fa-land" aria-hidden="true"></div>
     <div class="auth-brand">
-      <span class="brand-mark" id="authBrandMark"><img src="uploads/guvenkasap/logo.png" alt="Güven Kasap" style="width:100%;height:100%;object-fit:contain;border-radius:8px;background:#fff;padding:2px"></span>
+      <span class="brand-mark" id="authBrandMark">G</span>
       <div><b id="authBrandName">GÜVEN KASAP</b><small id="authBrandSub">AKILLI ÇİFTLİK PLATFORMU</small></div>
     </div>
-    <h1>Yönetim Paneline Giriş</h1>
-    <p class="auth-sub">İşletme verilerinize güvenle erişmek için oturum açın.</p>
+    <h1>Tekrar hoş geldin</h1>
+    <p class="auth-sub">Çiftliğini yönetmek için oturum aç.</p>
     <form id="loginForm" autocomplete="on">
       <div class="field">
         <label for="loginUsername">Kullanıcı Adı</label>
-        <input id="loginUsername" name="username" type="text" autocomplete="username" value="admin" required>
+        <input id="loginUsername" name="username" type="text" autocomplete="username" placeholder="Kullanıcı adınız" required>
       </div>
       <div class="field">
         <label for="loginPassword">Parola</label>
-        <input id="loginPassword" name="password" type="password" autocomplete="current-password" value="cinar1234" required>
+        <input id="loginPassword" name="password" type="password" autocomplete="current-password" placeholder="Parolanız" required>
       </div>
       <div id="loginError" class="auth-error hidden" role="alert"></div>
       <button type="submit" class="btn-primary btn-full">Giriş Yap</button>
     </form>
-    <div class="auth-hint">Varsayılan kurulum hesabı: <b>admin</b> / <b>cinar1234</b></div>
   </div>
 </div>
 
-<div class="app-shell" id="appShell">
+<div class="app-shell hidden" id="appShell">
   <aside class="sidebar" id="sidebar" aria-label="Ana Navigasyon">
     <div class="sidebar-header">
       <a class="brand" href="#dashboard" data-page="dashboard">
-        <span class="brand-mark" id="sidebarBrandMark"><img src="uploads/guvenkasap/logo.png" alt="Güven Kasap" style="width:100%;height:100%;object-fit:contain;border-radius:8px;background:#fff;padding:2px"></span>
+        <span class="brand-mark" id="sidebarBrandMark">G</span>
         <span><b id="sidebarBrandName">GÜVEN KASAP</b><small id="sidebarBrandSub">AKILLI ÇİFTLİK</small></span>
       </a>
       <button type="button" class="sidebar-collapse-btn" id="sidebarCollapseBtn" title="Menüyü daralt" aria-label="Menüyü daralt">
@@ -116,11 +117,25 @@
       <div class="global-search-wrap">
         <i data-lucide="search"></i>
         <input id="globalSearchInput" type="search" placeholder="Hayvan, tarla, sipariş veya görev ara..." aria-label="Global arama">
+        <button type="button" class="cmd-kbd-btn" id="openCmdPaletteBtn" title="Komut Paletini Aç (Ctrl+K)" aria-label="Komut Paleti">⌘K</button>
         <div id="globalSearchResults" class="global-search-results hidden"></div>
       </div>
 
       <div class="top-actions">
         <span class="today" id="today"></span>
+        <div class="quick-add-wrap">
+          <button type="button" class="quick-add-btn shimmer-btn" id="quickAddBtn" aria-expanded="false" aria-haspopup="menu" title="Hızlı Ekle">
+            <i data-lucide="plus"></i> <span>Hızlı Ekle</span>
+          </button>
+          <div class="quick-add-menu hidden" id="quickAddMenu" role="menu">
+            <button type="button" role="menuitem" data-quick-action="animal"><i data-lucide="paw-print"></i> Yeni Hayvan Ekle</button>
+            <button type="button" role="menuitem" data-quick-action="milk"><i data-lucide="milk"></i> Süt Kabı / Tankı Ekle</button>
+            <button type="button" role="menuitem" data-quick-action="stock"><i data-lucide="package"></i> Yem / Saman / Stok Ekle</button>
+            <button type="button" role="menuitem" data-quick-action="finance"><i data-lucide="wallet"></i> Gelir / Gider Kaydı</button>
+            <button type="button" role="menuitem" data-quick-action="task"><i data-lucide="check-square"></i> Yeni Görev</button>
+            <button type="button" role="menuitem" data-quick-action="health"><i data-lucide="heart-pulse"></i> Sağlık / Aşı Kaydı</button>
+          </div>
+        </div>
         <button type="button" class="sync-pill" id="offlineQueueBtn" title="Çevrimdışı Senkronizasyon Kuyruğu">
           <span class="sync-dot" id="networkDot"></span>
           <span id="networkStatusText">Çevrimiçi</span>
@@ -137,22 +152,29 @@
     </header>
 
     <section class="content" id="dashboardPage">
+      
       <div class="bento-greet">
         <div>
+          <div class="bento-greet-meta">
+            <span class="live-pill" id="liveSystemBadge"><span class="live-pill-dot"></span>Canlı İzleme</span>
+            
+          </div>
           <h1 id="bentoGreetTitle">Merhaba, Güven Kasap!</h1>
-          <p id="heroSubText">Çiftlik performansınız dengeli. İşte bugünün özeti.</p>
+          <p id="heroSubText"></p>
         </div>
         <div class="bento-greet-actions">
+          <button type="button" class="btn-outline" id="heroCmdBtn"><i data-lucide="command"></i> Hızlı Ara</button>
           <button type="button" class="btn-outline" data-go="animals">Hayvanlar</button>
           <button type="button" class="btn-outline" data-go="fields">Arazi &amp; Harita</button>
-          <button type="button" class="btn-primary" data-go="reports">Raporlar <i data-lucide="arrow-up-right"></i></button>
+          <button type="button" class="btn-primary shimmer-btn" data-go="reports">Raporlar <i data-lucide="arrow-up-right"></i></button>
         </div>
       </div>
 
+      <section id="farmAgenda" aria-label="Günlük takip"></section>
       <div class="bento-grid">
         <!-- SOL KOLON -->
         <div class="bento-left">
-          <article class="bento-card bento-weather">
+          <article class="bento-card spotlight-card bento-weather">
             <div class="bw-left">
               <span class="bw-cond" id="bwCondition">Hava Durumu</span>
               <div class="bw-icon"><i data-lucide="cloud-sun"></i></div>
@@ -166,19 +188,21 @@
           </article>
 
           <div class="bento-row-2">
-            <article class="bento-card bento-mini" data-go="animals" style="cursor:pointer">
+            <article class="bento-card spotlight-card bento-mini" data-go="animals" style="cursor:pointer">
               <div class="bm-head"><span class="stat-icon green"><i data-lucide="paw-print"></i></span><span>Toplam Hayvan</span></div>
-              <div class="bm-val"><strong id="totalAnimals">0</strong><small>Aktif</small></div>
+              <div class="bm-val"><strong id="totalAnimals" class="num-ticker">0</strong><small>Aktif</small></div>
+              
             </article>
-            <article class="bento-card bento-mini" data-go="fields" style="cursor:pointer">
+            <article class="bento-card spotlight-card bento-mini" data-go="fields" style="cursor:pointer">
               <div class="bm-head"><span class="stat-icon green"><i data-lucide="map"></i></span><span>Aktif Araziler</span></div>
-              <div class="bm-val"><strong id="bentoFieldCount">0</strong><small id="bentoFieldArea">0 da</small></div>
+              <div class="bm-val"><strong id="bentoFieldCount" class="num-ticker">0</strong><small id="bentoFieldArea">0 da</small></div>
+              
             </article>
           </div>
 
-          <article class="bento-card bento-status-strip" data-go="stock" style="cursor:pointer">
+          <article class="bento-card spotlight-card bento-status-strip" data-go="stock" style="cursor:pointer">
             <div>
-              <strong>Yem Stok Durumu</strong>
+              <strong>Stok durumu</strong>
               <small id="lowStockFoot">Stok durumu kontrol ediliyor</small>
             </div>
             <div class="bss-right">
@@ -188,20 +212,21 @@
           </article>
 
           <div class="bento-row-2">
-            <article class="bento-card bento-mini" data-go="barns" style="cursor:pointer">
+            <article class="bento-card spotlight-card bento-mini" data-go="barns" style="cursor:pointer">
               <div class="bm-head"><i data-lucide="warehouse"></i><span>Ahır Doluluğu</span></div>
-              <div class="bm-val"><strong id="barnCapacity">0%</strong><small id="capacityText">0 / 0</small></div>
+              <div class="bm-val"><strong id="barnCapacity" class="num-ticker">0%</strong><small id="capacityText">0 / 0</small></div>
               <div class="progress" style="margin-top:8px"><i id="capacityBar"></i></div>
             </article>
-            <article class="bento-card bento-mini" data-go="finance" style="cursor:pointer">
+            <article class="bento-card spotlight-card bento-mini" data-go="finance" style="cursor:pointer">
               <div class="bm-head"><i data-lucide="wallet"></i><span>Net Finans</span></div>
-              <div class="bm-val"><strong id="netBalance" style="font-size:20px">₺0</strong><small>Gelir − Gider</small></div>
+              <div class="bm-val"><strong id="netBalance" class="num-ticker" style="font-size:20px">₺0</strong><small>Gelir − Gider</small></div>
+              
             </article>
           </div>
 
-          <article class="bento-card bento-intensity">
+          <article class="bento-card spotlight-card bento-intensity">
             <div class="bi-head">
-              <div><strong>Yem &amp; Kapasite Yoğunluğu</strong><small id="feedStock">0 kg</small></div>
+              <div><strong>Stok ve ahır doluluğu</strong><small id="feedStock">0 kg</small></div>
               <span class="bi-label" id="bentoIntensityLabel">Dengeli</span>
             </div>
             <div class="intensity-bars" id="bentoIntensityBars" aria-hidden="true"></div>
@@ -233,7 +258,7 @@
           </div>
 
           <div class="bento-bottom-2">
-            <article class="bento-card bento-gauge-card">
+            <article class="bento-card spotlight-card bento-gauge-card">
               <div class="bg-head"><strong>Kapasite Analizi</strong><small>Gerçek ahır doluluk verisi</small></div>
               <div class="bento-gauge-wrap">
                 <svg viewBox="0 0 220 125" class="bento-gauge-svg" aria-hidden="true">
@@ -241,7 +266,7 @@
                   <path id="bentoGaugeArc" d="M 22 110 A 88 88 0 0 1 198 110" fill="none" stroke="#265940" stroke-width="14" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100"/>
                 </svg>
                 <div class="bento-gauge-center">
-                  <strong id="bentoGaugePct">0%</strong>
+                  <strong id="bentoGaugePct" class="num-ticker">0%</strong>
                   <small>Doluluk</small>
                 </div>
               </div>
@@ -252,7 +277,7 @@
               </div>
             </article>
 
-            <article class="bento-card bento-ai-card">
+            <article class="bento-card border-beam-card bento-ai-card">
               <div class="bai-head"><strong>AI Asistanı</strong><button type="button" class="text-link" data-go="ai">Tam Ekran</button></div>
               <div class="bai-body" id="bentoAiBody">
                 <div class="bai-bubble-bot" id="bentoAiReply">Çiftlik verilerinize göre soru sorabilir (ör. "Çiftlik durumunu kısaca özetle"), stok tahmini isteyebilir veya görev/gider kaydı ekletebilirsiniz.</div>
@@ -266,6 +291,12 @@
         </div>
       </div>
 
+      <details class="fa-more"><summary>Ayrıntılı analizler ve çiftlik görselleri</summary>
+      <div id="saasFinanceCompSlot" style="margin-top:14px"></div>
+      <div id="saasAnalyticsHub" class="saas-analytics-hub"></div>
+      <div id="visualFarmBoard" style="margin-top:16px"></div>
+
+      </details>
       <div class="section-heading" style="margin-top:22px">
         <div><span class="section-kicker">DETAYLI GRAFİK VE TAKİP</span><h2>İşletme özeti</h2></div>
         <div class="heading-actions">
@@ -276,8 +307,8 @@
       <div class="dashboard-grid">
         <article class="panel chart-panel"><div class="panel-head"><div><span class="section-kicker">FİNANSAL ANALİZ</span><h3>Gelir ve gider dengesi</h3><p>Aylık finansal hareketler</p></div><span class="legend"><i></i> Gelir <i class="legend-exp"></i> Gider</span></div><div class="chart-wrap"><canvas id="financeChart"></canvas></div></article>
         <article class="panel"><div class="panel-head"><div><span class="section-kicker">HAYVAN DAĞILIMI</span><h3>Türlere göre dağılım</h3><p>Kayıtlı hayvanların özeti</p></div><button type="button" class="more-btn" data-go="animals">Tümü</button></div><div class="donut-wrap"><canvas id="animalChart"></canvas><div class="donut-center"><b id="donutTotal">0</b><small>Hayvan</small></div></div><div class="chart-legend" id="animalLegend"></div></article>
-        <article class="panel"><div class="panel-head"><div><span class="section-kicker">STOK TAKİBİ</span><h3>Yem stok seviyeleri</h3><p>Tanımlı ürünlerin miktarları</p></div><a href="#stock" data-page="stock" class="text-link">Tümünü gör</a></div><div class="stock-list" id="stockList"></div></article>
-        <article class="panel"><div class="panel-head"><div><span class="section-kicker">HAVA DURUMU &amp; UYARILAR</span><h3>7 Günlük Tahmin</h3><p id="weatherLocLabel">İşletme konumu</p></div><button type="button" class="more-btn" id="refreshWeatherBtn">Yenile</button></div><div id="weatherWidget" class="weather-widget"></div></article>
+        <article class="panel"><div class="panel-head"><div><span class="section-kicker">STOK TAKİBİ</span><h3>Stok seviyeleri</h3><p>Tanımlı ürünlerin miktarları</p></div><a href="#stock" data-page="stock" class="text-link">Tümünü gör</a></div><div class="stock-list" id="stockList"></div></article>
+        <article class="panel"><div class="panel-head"><div><span class="section-kicker">HAVA DURUMU &amp; UYARILAR</span><h3>Hava tahmini</h3><p id="weatherLocLabel">İşletme konumu</p></div><button type="button" class="more-btn" id="refreshWeatherBtn">Yenile</button></div><div id="weatherWidget" class="weather-widget"></div></article>
         <article class="panel"><div class="panel-head"><div><span class="section-kicker">SON HAREKETLER</span><h3>Son işlemler</h3><p>Çiftlikteki son kayıtlar</p></div><button type="button" class="more-btn" data-go="finance">Finans</button></div><div class="activity-list" id="activityList"></div></article>
         <article class="panel"><div class="panel-head"><div><span class="section-kicker">BEKLEYEN GÖREVLER</span><h3>Yaklaşan işler</h3><p>Görev ve hatırlatmalar</p></div><a href="#employees" data-page="employees" class="text-link">Görevlere git</a></div><div class="activity-list" id="dashboardTasksList"></div></article>
       </div>
@@ -304,7 +335,10 @@
             <input id="searchInput" type="search" placeholder="Kayıtlarda ara...">
             <div id="moduleFilterBar" class="filter-bar"></div>
           </div>
-          <span id="recordCount">0 kayıt</span>
+          <div style="display:flex;align-items:center;gap:8px">
+            <button type="button" class="btn-table-export" id="exportCsvBtn" title="Tabloyu CSV olarak indir"><i data-lucide="download"></i> CSV</button>
+            <span id="recordCount">0 kayıt</span>
+          </div>
         </div>
         <div id="moduleContent"></div>
       </div>
@@ -350,13 +384,38 @@
   <div id="drawerBody" class="drawer-body"></div>
 </aside>
 
+<nav class="mobile-dock" id="mobileDock" aria-label="Hızlı Mobil Navigasyon">
+  <a href="#dashboard" data-page="dashboard" class="active"><i data-lucide="layout-dashboard"></i><span>Panel</span></a>
+  <a href="#animals" data-page="animals"><i data-lucide="paw-print"></i><span>Hayvanlar</span></a>
+  <button type="button" id="mobileDockCmdBtn"><i data-lucide="search"></i><span>Ara</span></button>
+  <a href="#stock" data-page="stock"><i data-lucide="package"></i><span>Stok</span></a>
+  <a href="#finance" data-page="finance"><i data-lucide="wallet"></i><span>Finans</span></a>
+</nav>
+
+<dialog id="commandPaletteDialog" class="cmd-dialog" aria-label="Komut Paleti">
+  <div class="cmd-header">
+    <i data-lucide="search"></i>
+    <input id="cmdPaletteInput" type="text" placeholder="Sayfa, hayvan, tarla veya hızlı işlem ara..." autocomplete="off">
+    <button type="button" class="cmd-close-esc" id="cmdCloseEsc">ESC</button>
+  </div>
+  <div class="cmd-list" id="cmdPaletteList" role="listbox"></div>
+  <div class="cmd-footer">
+    <span><kbd>↑↓</kbd> gezin &nbsp; <kbd>↵</kbd> seç &nbsp; <kbd>Esc</kbd> kapat</span>
+    <span>Akıllı Çiftlik Komut Merkezi</span>
+  </div>
+</dialog>
+
+<div class="toast-stack" id="toastStack" aria-live="polite"></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="assets/js/icons.js?v=20261219c"></script>
 <script src="assets/js/api.js?v=20261219c"></script>
-<script src="assets/js/ui.js?v=20261219c"></script>
+<script src="assets/js/components.js?v=20261226a"></script>
+<script src="assets/js/ui.js?v=20261224saas"></script>
 <script src="assets/js/map.js?v=20261219c"></script>
-<script src="assets/js/modules.js?v=20261219c"></script>
-<script src="app.js?v=20261219c"></script>
+<script src="assets/js/visuals.js?v=20261224v2"></script>
+<script src="assets/js/modules.js?v=20261226a"></script>
+<script src="assets/js/agenda.js"></script>
+<script src="app.js?v=20261226a"></script>
 </body>
 </html>

@@ -1208,7 +1208,7 @@ window.CinarModules = (() => {
         ${renderField({name:'neighborhood',label:'Mahalle / Köy',value:prefill?.neighborhood || '',full:true})}
         <section style="grid-column:1/-1;border:1px solid var(--border);border-radius:14px;padding:14px;background:var(--surface-2)">
           <label style="display:flex;gap:9px;align-items:center;font-weight:700;cursor:pointer">
-            <input id="parcelMode" type="checkbox" style="width:18px;height:18px;accent-color:#176349" ${prefill?.parcelMode || prefill?.parcel_no ? 'checked':''}>
+            <input id="parcelMode" data-edit="${isEdit && prefill?.parcel_no ? 1 : 0}" type="checkbox" style="width:18px;height:18px;accent-color:#176349" ${prefill?.parcelMode || prefill?.parcel_no ? 'checked':''}>
             Ada / parsel ile kaydet
           </label>
           <div id="parcelGroup" hidden>
@@ -1216,12 +1216,24 @@ window.CinarModules = (() => {
               ${renderField({name:'block_no',label:'Ada no',value:prefill?.block_no ?? '',placeholder:'Örn. 125'})}
               ${renderField({name:'parcel_no',label:'Parsel no',value:prefill?.parcel_no ?? '',placeholder:'Örn. 8'})}
             </div>
-            <p style="font-size:13px;line-height:1.5">İl, ilçe ve mahalleyi doldurun. Ada yoksa 0 yazın. Arazi adı boşsa otomatik oluşturulur.</p>
-            <a href="https://parselsorgu.tkgm.gov.tr/" target="_blank" rel="noopener noreferrer" class="text-link">TKGM Parsel Sorgu ↗</a>
-            <div class="field" style="margin:14px 0 6px"><label for="parcelBoundary">Parsel sınırı · GeoJSON (isteğe bağlı)</label>
-              <input type="file" id="parcelBoundary" accept=".geojson,.json" style="max-width:100%">
+            <p style="font-size:13px;line-height:1.5">Kastamonu için İl Özel İdaresinden otomatik sorgu yapılır. Diğer illerde yüklediğiniz arşiv taranır. Adasız parseller için 0 girin.</p>
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+              <button type="button" class="btn-primary" id="findBoundary">Sınırı bul</button>
+              <a href="https://parselsorgu.tkgm.gov.tr/" target="_blank" rel="noopener noreferrer" class="text-link">TKGM Parsel Sorgu ↗</a>
             </div>
-            <small id="parcelHint" role="status">Numaralar otomatik sorgulanmaz. Sınır dosyası, mevcut çizimin ve alanın yerini alır.</small>
+            <p id="parcelHint" role="status" style="font-size:13px;line-height:1.5;margin:12px 0"></p>
+            <div id="parcelPreview" aria-label="Parsel sınırı önizlemesi" hidden style="height:235px;isolation:isolate;border-radius:12px;margin-bottom:10px"></div>
+            <details>
+              <summary style="cursor:pointer;font-weight:700">GeoJSON yükle · <span id="parcelCount"></span></summary>
+              <p>Birden çok parsel otomatik olarak arşive eklenir. Arşiv yalnızca bu sekmede tutulur ve yenilendiğinde silinir.</p>
+              <label><input type="checkbox" id="asArchive" style="width:16px;height:16px"> Tek dosyayı da arşive ekle</label>
+              <div class="field" style="margin:10px 0">
+                <label for="parcelBoundary">GeoJSON dosyaları (en çok 10 MB)</label>
+                <input type="file" multiple id="parcelBoundary" accept=".geojson,.json" style="max-width:100%">
+              </div>
+              <small>Arşiv için her kayıtta il, ilçe, mahalle, adaNo ve parselNo olmalı. Tek sınır dosyası mevcut çizim ve alanı değiştirir.</small>
+              <button type="button" class="btn-outline" id="clearArchive">Arşivi temizle</button>
+            </details>
             ${api.demoFields ? '<p>Demo kaydı yalnızca bu sayfa yenilenene kadar tutulur.</p>' : ''}
           </div>
         </section>

@@ -43,11 +43,12 @@ function cfg(string $key, string $default = ''): string {
     return $env[$key] ?? $default;
 }
 
+$storageDir = cfg('STORAGE_DIR', $rootDir . '/storage');
 return [
     'root_dir' => $rootDir,
-    'storage_dir' => $rootDir . '/storage',
-    'upload_dir' => $rootDir . '/uploads',
-    'backup_dir' => $rootDir . '/storage/backups',
+    'storage_dir' => $storageDir,
+    'upload_dir' => cfg('UPLOAD_DIR', $rootDir . '/uploads'),
+    'backup_dir' => cfg('BACKUP_DIR', rtrim($storageDir, '/') . '/backups'),
     'db' => [
         'driver' => cfg('DB_DRIVER', 'json'), // 'mysql' or 'json'
         'host' => cfg('DB_HOST', '127.0.0.1'),
@@ -58,8 +59,8 @@ return [
         'charset' => 'utf8mb4',
     ],
     'security' => [
-        'app_secret' => cfg('APP_SECRET', 'cinar-default-dev-secret-change-in-prod'),
-        'session_name' => 'CINAR_SID',
+        'app_secret' => cfg('APP_SECRET', 'ova-default-dev-secret-change-in-prod'),
+        'session_name' => cfg('SESSION_NAME', 'OVA_SID'),
         'max_upload_bytes' => 8 * 1024 * 1024, // 8 MB
         'allowed_image_mimes' => ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
         'allowed_doc_mimes' => ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'text/plain'],

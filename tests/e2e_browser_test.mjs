@@ -1,0 +1,321 @@
+/**
+ * OVA Akıllı Çiftlik 3.0 - Başsız Tarayıcı (Google Chrome CDP) Uçtan Uca E2E Testi
+ * Harici npm bağımlılığı olmadan Node 22 WebSocket + Chrome DevTools Protocol kullanır.
+ */
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..');
+const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'ova-e2e-'));
+const storageDir = path.join(tmpBase, 'storage');
+const uploadDir = path.join(tmpBase, 'uploads');
+const backupDir = path.join(storageDir, 'backups');
+const chromeProfileDir = path.join(tmpBase, 'chrome-profile');
+fs.mkdirSync(storageDir, { recursive: true });
+fs.mkdirSync(uploadDir, { recursive: true });
+fs.mkdirSync(backupDir, { recursive: true });
+fs.mkdirSync(chromeProfileDir, { recursive: true });
+
+const port = 18500 + Math.floor(Math.random() * 400);
+const debugPort = 19100 + Math.floor(Math.random() * 400);
+const adminPass = 'OvaE2eAdmin2026!';
+const baseUrl = `http://127.0.0.1:${port}`;
+
+const phpProc = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', rootDir, path.join(rootDir, 'router.php')], {
+  cwd: rootDir,
+  env: {
+    ...process.env,
+    DB_DRIVER: 'json',
+    WEATHER_PROVIDER: 'openweathermap',
+    WEATHER_API_KEY: ' ',
+    STORAGE_DIR: storageDir,
+    UPLOAD_DIR: uploadDir,
+    BACKUP_DIR: backupDir,
+    INITIAL_ADMIN_PASSWORD: adminPass,
+    APP_SECRET: 'e2e-secret-' + randomBytes(6).toString('hex'),
+  },
+  stdio: ['ignore', 'ignore', 'ignore'],
+});
+
+const chromeBin = ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(p => fs.existsSync(p));
+if (!chromeBin) {
+  console.error('Google Chrome / Chromium bulunamadı.');
+  phpProc.kill();
+  process.exit(1);
+}
+
+const chromeProc = spawn(chromeBin, [
+  '--headless=new',
+  '--no-sandbox',
+  '--disable-gpu',
+  '--disable-dev-shm-usage',
+  `--remote-debugging-port=${debugPort}`,
+  `--user-data-dir=${chromeProfileDir}`,
+  'about:blank',
+], { stdio: ['ignore', 'ignore', 'ignore'] });
+
+function cleanup() {
+  try { chromeProc.kill(); } catch {}
+  try { phpProc.kill(); } catch {}
+  try { fs.rmSync(tmpBase, { recursive: true, force: true }); } catch {}
+}
+process.on('exit', cleanup);
+process.on('SIGINT', () => { cleanup(); process.exit(1); });
+
+async function waitForHttp(url, retries = 100) {
+  for (let i = 0; i < retries; i++) {
+    try {
+      const r = await fetch(url);
+      if (r.ok) return r;
+    } catch {}
+    await new Promise(r => setTimeout(r, 150));
+  }
+  throw new Error(`Endpoint hazır değil: ${url}`);
+}
+
+class CDPClient {
+  constructor(wsUrl) {
+    this.ws = new WebSocket(wsUrl);
+    this.id = 0;
+    this.pending = new Map();
+    this.events = [];
+  }
+  async connect() {
+    await new Promise((resolve, reject) => {
+      this.ws.addEventListener('open', resolve, { once: true });
+      this.ws.addEventListener('error', reject, { once: true });
+    });
+    this.ws.addEventListener('message', (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message));
+        else resolve(msg.result);
+      } else if (msg.method) {
+        this.events.push(msg);
+      }
+    });
+  }
+  send(method, params = {}) {
+    const id = ++this.id;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async eval(expression) {
+    const res = await this.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (res.exceptionDetails) {
+      throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text || 'Eval exception');
+    }
+    return res.result?.value;
+  }
+  close() {
+    try { this.ws.close(); } catch {}
+  }
+}
+
+let passed = 0;
+let failed = 0;
+function check(cond, label) {
+  if (cond) {
+    passed++;
+    console.log(`  [OK] ${label}`);
+  } else {
+    failed++;
+    console.error(`  [FAIL] ${label}`);
+  }
+}
+
+try {
+  await waitForHttp(`${baseUrl}/api/index.php?route=health`);
+  const targetsRes = await waitForHttp(`http://127.0.0.1:${debugPort}/json/list`);
+  const targets = await targetsRes.json();
+  const pageTarget = targets.find(t => t.type === 'page') || targets[0];
+  if (!pageTarget?.webSocketDebuggerUrl) throw new Error('Chrome CDP hedefi bulunamadı.');
+
+  const cdp = new CDPClient(pageTarget.webSocketDebuggerUrl);
+  await cdp.connect();
+  await cdp.send('Page.enable');
+  await cdp.send('Runtime.enable');
+
+  const pageErrors = [];
+  cdp.ws.addEventListener('message', (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.method === 'Runtime.exceptionThrown') {
+      const ed = m.params?.exceptionDetails;
+      const msg = ed?.exception?.description || ed?.text || 'Runtime exception';
+      pageErrors.push(msg);
+      console.error('  [BROWSER ERR]', msg);
+    }
+  });
+
+  await cdp.send('Network.enable');
+  await cdp.send('Network.setBlockedURLs', {urls: ['https://*']});
+  await cdp.send('Page.navigate', { url: baseUrl + '/' });
+  await new Promise(r => setTimeout(r, 1200));
+
+  const title = await cdp.eval('document.title');
+  check(title.includes('OVA'), `Page title loads OVA branding ("${title}")`);
+
+  const authVisible = await cdp.eval('!document.getElementById("authScreen").classList.contains("hidden")');
+  check(authVisible === true, 'Auth screen is visible before login');
+
+  await cdp.eval(`(() => {
+    document.getElementById('loginUsername').value = 'admin';
+    document.getElementById('loginPassword').value = ${JSON.stringify(adminPass)};
+    document.getElementById('loginForm').dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+  })()`);
+
+  // Oturum açılıp bootstrap verileri yüklenene kadar bekle
+  let loggedIn = false;
+  for (let i = 0; i < 40; i++) {
+    loggedIn = await cdp.eval('!document.getElementById("appShell").classList.contains("hidden") && document.querySelectorAll("#farmSelector option").length > 0');
+    if (loggedIn) break;
+    await new Promise(r => setTimeout(r, 200));
+  }
+  check(loggedIn === true, 'Login succeeds and dashboard renders');
+
+  // Service worker kontrolü
+  const swActive = await cdp.eval(`navigator.serviceWorker ? navigator.serviceWorker.getRegistration().then(r => Boolean(r)) : false`);
+  check(swActive === true, 'Service Worker registered');
+
+  // Dönem filtresi testi
+  await cdp.eval(`document.querySelector('#dashboardToolbar .dt-chip[data-period="7d"]').click()`);
+  await new Promise(r => setTimeout(r, 150));
+  const periodSub7 = await cdp.eval(`document.getElementById('netBalancePeriodSub').textContent`);
+  check(periodSub7.includes('7 gün'), `Dashboard 7d period filter updates subtitle ("${periodSub7}")`);
+
+  await cdp.eval(`document.querySelector('#dashboardToolbar .dt-chip[data-period="90d"]').click()`);
+  await new Promise(r => setTimeout(r, 150));
+  const periodSub90 = await cdp.eval(`document.getElementById('netBalancePeriodSub').textContent`);
+  check(periodSub90.includes('90 gün'), `Dashboard 90d period filter updates subtitle ("${periodSub90}")`);
+
+  // Dashboard özelleştirme modalı & kalıcılık
+  await cdp.eval(`document.getElementById('customizeDashboardBtn').click()`);
+  await new Promise(r => setTimeout(r, 150));
+  const modalOpen = await cdp.eval(`document.getElementById('appDialog').open === true && Boolean(document.getElementById('customizeWidgetList'))`);
+  check(modalOpen === true, 'Dashboard customization dialog opens');
+
+  await cdp.eval(`(() => {
+    const cb = document.querySelector('#customizeWidgetList input[value="intensity"]');
+    if (cb) cb.checked = false;
+    document.getElementById('recordForm').dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+  })()`);
+  await new Promise(r => setTimeout(r, 400));
+  const hiddenApplied = await cdp.eval(`document.querySelector('[data-widget-id="intensity"]').classList.contains('widget-hidden')`);
+  check(hiddenApplied === true, 'Widget hidden immediately after saving customization');
+
+  // Sayfayı yenile ve tercih kalıcılığını doğrula
+  await cdp.eval('window.beforeReload = true');
+  await cdp.send('Page.reload', {});
+  let reloadedReady = false;
+  for (let i = 0; i < 40; i++) {
+    reloadedReady = await cdp.eval('!window.beforeReload && document.querySelector("#appShell:not(.hidden) #farmSelector option") !== null').catch(() => false);
+    if (reloadedReady) break;
+    await new Promise(r => setTimeout(r, 200));
+  }
+  check(reloadedReady === true, 'Page reload restores authenticated session');
+  const persistedHidden = await cdp.eval(`document.querySelector('[data-widget-id="intensity"]')?.classList.contains('widget-hidden')`);
+  check(persistedHidden === true, 'Dashboard customization persists across page reload');
+
+  // Modül gezintisi kontrolü
+  for (const mod of ['fields', 'crops', 'animals', 'stock', 'finance', 'equipment', 'iot', 'ai', 'settings']) {
+    await cdp.eval(`document.querySelector('.nav-link[data-page="${mod}"]').click()`);
+    await new Promise(r => setTimeout(r, 350));
+    const modHidden = await cdp.eval(`document.getElementById('modulePage').classList.contains('hidden')`);
+    const modTitle = await cdp.eval(`document.getElementById('moduleTitle')?.textContent`);
+    check(modHidden === false, `Navigated to module "${mod}" without crash (title="${modTitle}")`);
+  }
+
+  // İkinci işletme, hesap değişimi ve çevrimdışı işlemler aynı profilde sınanır.
+  const waitUntil = async expression => {
+    for (let i = 0; i < 100; i++) {
+      if (await cdp.eval(expression).catch(() => false)) return true;
+      await new Promise(r => setTimeout(r, 150));
+    }
+    return false;
+  };
+  const login = async (name, password) => {
+    await cdp.eval(`(() => {
+      document.querySelector('#loginUsername').value = ${JSON.stringify(name)};
+      document.querySelector('#loginPassword').value = ${JSON.stringify(password)};
+      document.querySelector('#loginForm').requestSubmit();
+    })()`);
+    return waitUntil('!document.querySelector("#appShell").classList.contains("hidden") && !!document.querySelector("#farmSelector option")');
+  };
+  const logout = async () => {
+    await cdp.eval('document.querySelector("#logoutBtn").click()');
+    return waitUntil('!document.querySelector("#authScreen").classList.contains("hidden")');
+  };
+  const secondId = await cdp.eval(`CinarAPI.request('farms', {method:'POST', bodyObj:{name:'Ege'}}).then(r => r.item.id)`);
+  await cdp.eval(`CinarAPI.request('users', {method:'POST', bodyObj:{username:'ege', full_name:'Ege Personeli', role:'worker', password:'Test-Ege-812', allowed_farm_ids:[${secondId}]}})`);
+  await cdp.eval('window.reloadFarmData()');
+  check(await waitUntil('!!document.querySelector(".user-farms-btn")'), 'Admin can manage farm permissions');
+  await cdp.send('Network.enable');
+  const network = offline => cdp.send('Network.emulateNetworkConditions', {offline, latency:0, downloadThroughput:-1, uploadThroughput:-1});
+  await cdp.eval('document.querySelector("[data-quick-action=milk]").click()');
+  check(await cdp.eval('!!document.querySelector("#recordForm [name=sold_liters]")'), 'Quick milk action opens production form');
+  await cdp.eval('document.getElementById("appDialog").close()');
+  await cdp.eval(`CinarParcel.persistArchiveItems([{
+    city:'İzmir', district:'Aliağa', neighborhood:'Güzelhisar', block_no:'101', parcel_no:'5',
+    area_dekar:14.2, deed_area_dekar:14.5,
+    polygon_geojson: JSON.stringify({type:'Polygon', coordinates:[[[27,38],[27.001,38],[27.001,38.001],[27,38]]]})
+  }])`);
+  const lookup = `CinarParcel.lookup(['İzmir','Aliağa','Güzelhisar','101','5']).then(r=>Number(r.data.deed_area_dekar)===14.5,()=>false)`;
+  check(await cdp.eval(lookup), 'Parcel can be found immediately after saving');
+  await cdp.eval('navigator.serviceWorker.ready.then(() => true)');
+  await network(true);
+  await waitUntil('!navigator.onLine');
+  await cdp.eval('window.beforeReload = true');
+  await cdp.send('Page.reload', {});
+  check(await waitUntil('!window.beforeReload && !!document.querySelector("#appShell:not(.hidden) #farmSelector option")'), 'Offline reload restores the same tab and user');
+  check(await cdp.eval(lookup), 'Offline refresh retains parcel archive and deed area');
+
+  const queued = await cdp.eval(`CinarAPI.request('tasks',{method:'POST',bodyObj:{title:'Çevrimdışı bakım'}})`);
+  const pending = await cdp.eval('CinarAPI.queueList()');
+  check(queued.queued && pending.length === 1 && pending[0].farm_id === 1 && !!pending[0].body.idempotency_key, 'Offline write keeps original farm and operation key');
+  const secretBlocked = await cdp.eval(`CinarAPI.request('settings',{method:'POST',bodyObj:{ai_api_key:'test'}}).then(()=>false,()=>true)`);
+  check(secretBlocked && (await cdp.eval('CinarAPI.queueList()')).length === 1, 'Secrets never enter offline queue');
+  await cdp.eval(`window._cinarSwitchFarm(${secondId})`);
+  check(await cdp.eval('CinarAPI.getFarmId() === 1 && document.querySelector("#farmSelector").value === "1"'), 'Uncached offline farm cannot replace current selection');
+  await network(false);
+  check(await waitUntil('CinarAPI.queueList().then(rows => rows.length === 0)'), 'Reconnection drains queue');
+  await cdp.eval(`window._cinarSwitchFarm(${secondId})`);
+  check(!(await cdp.eval(lookup)), 'Switching farms removes other parcel data');
+  const taskCounts = await cdp.eval(`Promise.all([1,${secondId}].map(farmId=>CinarAPI.request('bootstrap',{farmId}).then(r=>r.tasks.filter(t=>t.title==='Çevrimdışı bakım').length)))`);
+  check(taskCounts[0] === 1 && taskCounts[1] === 0, 'Only original farm receives offline task');
+  await network(true);
+  await waitUntil('!navigator.onLine');
+  await cdp.eval(`CinarAPI.request('tasks',{method:'POST',bodyObj:{title:'Admin işlemi'}})`);
+  await cdp.eval('window._cinarSwitchFarm(1)');
+  check(await logout(), 'Offline logout locks the app');
+  check((await cdp.eval('CinarAPI.queueList()')).length === 0, 'Logged-out tab cannot read the queue');
+  await network(false);
+  await waitUntil('navigator.onLine');
+  check(await login('ege','Test-Ege-812'), 'Worker signs in after previous account selected another farm');
+  check(await cdp.eval(`document.querySelectorAll('#farmSelector option').length===1 && CinarAPI.getFarmId()===${secondId}`), 'Worker only sees the assigned farm');
+  check(await cdp.eval(`!document.querySelector('[data-widget-id="intensity"]').classList.contains('widget-hidden')`), 'Dashboard preferences stay with the original user');
+  check((await cdp.eval('CinarAPI.queueList()')).length === 0 && !(await cdp.eval("CinarAPI.cacheGet('bootstrap_1')")), 'Worker cannot read admin cache or queue');
+  await cdp.eval('document.querySelector(".nav-link[data-page=settings]").click()');
+  check(await cdp.eval('!!document.querySelector("#changePasswordForm") && !document.querySelector("#settingsForm, #backupControls, #usersListBox")'), 'Worker sees personal settings only');
+  await logout();
+  check(await login('admin',adminPass), 'Admin can sign in again');
+  await cdp.eval('CinarAPI.syncQueue()');
+  const adminTaskCounts = await cdp.eval(`Promise.all([1,${secondId}].map(farmId=>CinarAPI.request('bootstrap',{farmId}).then(r=>r.tasks.filter(t=>t.title==='Admin işlemi').length)))`);
+  check(adminTaskCounts[0] === 0 && adminTaskCounts[1] === 1, 'Admin queue survives logout and syncs to its own farm after a switch');
+
+  check(pageErrors.length === 0, `Zero uncaught browser runtime errors (found: ${pageErrors.length})`);
+  cdp.close();
+} finally {
+  cleanup();
+}
+
+console.log(`\nE2E Özet: ${passed} başarılı, ${failed} başarısız.`);
+process.exit(failed > 0 ? 1 : 0);

@@ -8,8 +8,9 @@ class Auth
         if (session_status() === PHP_SESSION_ACTIVE) {
             return;
         }
-        session_name($config['security']['session_name'] ?? 'CINAR_SID');
-        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off');
+        session_name($config['security']['session_name'] ?? 'OVA_SID');
+        $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+            || (strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
         session_set_cookie_params([
             'lifetime' => 86400 * 7,
             'path' => '/',
@@ -19,6 +20,63 @@ class Auth
         ]);
         ini_set('session.use_strict_mode', '1');
         session_start();
+    }
+
+    // Eski kayıtlardaki eksik, bozuk veya boş liste hiçbir işletmeye izin vermez.
+    public static function parseAllowedFarmIds(mixed $raw): array
+    {
+        if (is_string($raw)) {
+            $raw = str_starts_with(trim($raw), '[') ? json_decode($raw, true) : array_map('trim', explode(',', $raw));
+        }
+        if (!is_array($raw) || !array_is_list($raw)) {
+            return [];
+        }
+        $ids = [];
+        foreach ($raw as $value) {
+            if ((!is_int($value) && !is_string($value)) || !preg_match('/^[1-9][0-9]*$/D', (string)$value)
+                || (string)(int)$value !== (string)$value) {
+                return [];
+            }
+            $ids[] = (int)$value;
+        }
+        return array_values(array_unique($ids));
+    }
+
+    public static function validateFarmAssignment(mixed $raw, array $farms): array
+    {
+        $ids = self::parseAllowedFarmIds($raw);
+        if (!is_array($raw) || (!$ids && $raw !== []) || array_diff($ids, array_column($farms, 'id'))) {
+            Security::errorResponse('Geçerli işletmelerden oluşan bir liste seçin.');
+        }
+        return $ids;
+    }
+
+    public static function canAccessFarm(array $user, int $farmId): bool
+    {
+        return ($user['role'] ?? '') === 'admin'
+            || in_array($farmId, self::parseAllowedFarmIds($user['allowed_farm_ids'] ?? null), true);
+    }
+
+    public static function assertFarmAccess(array $user, int $farmId): void
+    {
+        if (!self::canAccessFarm($user, $farmId)) {
+            Security::errorResponse('Bu işletmeye erişim yetkiniz bulunmuyor.', 403);
+        }
+    }
+
+    public static function filterAccessibleFarms(array $user, array $farms): array
+    {
+        if (($user['role'] ?? 'viewer') === 'admin') {
+            return $farms;
+        }
+        $allowed = self::parseAllowedFarmIds($user['allowed_farm_ids'] ?? null);
+        return array_values(array_filter($farms, fn($f) => in_array((int)($f['id'] ?? 0), $allowed, true)));
+    }
+
+    public static function farmIds(Database $db, array $user): array
+    {
+        $farms = self::filterAccessibleFarms($user, $db->all('farms', [], 'id ASC'));
+        return array_map('intval', array_column($farms, 'id'));
     }
 
     public static function currentUser(Database $db): ?array
@@ -31,8 +89,14 @@ class Auth
         if (!$user || !(int)($user['active'] ?? 1)) {
             return null;
         }
-        $initialPassword = cfg('INITIAL_ADMIN_PASSWORD');
-        $user['must_change_password'] = $initialPassword !== '' && password_verify($initialPassword, (string)($user['password_hash'] ?? ''));
+        $user['must_change_password'] = (bool)($_SESSION['must_change_password'] ?? false);
+        $user['allowed_farm_ids'] = self::parseAllowedFarmIds($user['allowed_farm_ids'] ?? null);
+        $prefs = $user['preferences'] ?? null;
+        if (is_string($prefs) && $prefs !== '') {
+            $user['preferences'] = json_decode($prefs, true) ?: [];
+        } elseif (!is_array($prefs)) {
+            $user['preferences'] = [];
+        }
         unset($user['password_hash']);
         return $user;
     }
@@ -82,13 +146,12 @@ class Auth
             Security::clearRateLimit($storageDir, $rateKey);
         }
         session_regenerate_id(true);
-        $_SESSION['user_id'] = (int)$user['id'];
+        $_SESSION = ['user_id' => (int)$user['id']];
         $db->update('users', (int)$user['id'], ['last_login_at' => date('Y-m-d H:i:s')]);
         $db->audit(null, (int)$user['id'], 'login', 'users', (int)$user['id']);
         $initialPassword = cfg('INITIAL_ADMIN_PASSWORD');
-        $user['must_change_password'] = $initialPassword !== '' && password_verify($initialPassword, (string)($user['password_hash'] ?? ''));
-        unset($user['password_hash']);
-        return $user;
+        $_SESSION['must_change_password'] = $initialPassword !== '' && hash_equals($initialPassword, $password);
+        return self::requireAuth($db);
     }
 
     public static function logout(Database $db): void

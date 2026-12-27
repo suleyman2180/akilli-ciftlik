@@ -286,4 +286,24 @@ class Security
         }
         return $s;
     }
+
+    public static function validatePassword(string $password): ?string
+    {
+        if (mb_strlen($password, 'UTF-8') < 8 || strlen($password) > 72 || str_contains($password, "\0")) {
+            return 'Parola en az 8 karakter ve en fazla 72 bayt olmalıdır.';
+        }
+        return null;
+    }
+
+    public static function sanitizeLocalOrHttpPath(string $path, int $maxLen = 500): string
+    {
+        $p = self::cleanString($path, $maxLen);
+        if ($p === '') {
+            return '';
+        }
+        if (str_contains($p, '..') || str_contains($p, "\0") || preg_match('#^\s*(?:javascript|data|vbscript):#i', $p)) {
+            self::errorResponse('Geçersiz dosya yolu veya URL.', 400);
+        }
+        return $p;
+    }
 }

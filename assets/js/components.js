@@ -264,6 +264,7 @@ window.CinarComponents = (() => {
       { id: 'employees', label: 'Çalışanlar ve Görevler', sub: 'Ekip ve iş planlama', icon: 'users', group: 'Sayfalar' },
       { id: 'orders', label: 'Satış ve Siparişler', sub: 'Teslimat ve müşteri siparişleri', icon: 'shopping-bag', group: 'Sayfalar' },
       { id: 'calendar', label: 'Takvim', sub: 'Planlanan etkinlikler', icon: 'calendar-days', group: 'Sayfalar' },
+      { id: 'iot', label: 'IoT Sensörler', sub: 'Cihaz telemetri ve eşik uyarıları', icon: 'cpu', group: 'Sayfalar' },
       { id: 'ai', label: 'AI Asistanı', sub: 'Akıllı çiftlik danışmanı', icon: 'sparkles', group: 'Sayfalar' },
       { id: 'reports', label: 'Raporlar', sub: 'Analiz ve dışa aktarım', icon: 'bar-chart-3', group: 'Sayfalar' },
       { id: 'settings', label: 'Ayarlar', sub: 'Sistem ve API yapılandırması', icon: 'settings', group: 'Sayfalar' },

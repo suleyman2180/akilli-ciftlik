@@ -3,11 +3,12 @@ Options -Indexes
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
-    RewriteRule ^(?:storage|config|database)(?:/|$) - [F,L,NC]
-    RewriteRule ^(?:\.env|\.env\.example|\.gitignore|data\.json|router\.php|README\.(?:md|txt))$ - [F,L,NC]
+    RewriteRule ^(?:storage|config|database|tests|docs)(?:/|$) - [F,L,NC]
+    RewriteRule ^(?:\.env(?:\..*)?|\.gitignore|data\.json|router\.php|.*\.md|.*\.sql|.*\.bak|.*\.log)$ - [F,L,NC]
+    RewriteRule ^uploads/.*\.(?:php[0-9]?|phtml|phar|pl|py|jsp|asp|sh|cgi)$ - [F,L,NC]
 </IfModule>
 
-<FilesMatch "(^\.env|data\.json|db\.json|rate_limits\.json|router\.php|\.(?:sql|log|bak))$">
+<FilesMatch "(^\.env|data\.json|db\.json|rate_limits\.json|router\.php|\.(?:sql|log|bak|md))$">
     <IfModule mod_authz_core.c>
         Require all denied
     </IfModule>
@@ -16,3 +17,9 @@ Options -Indexes
         Deny from all
     </IfModule>
 </FilesMatch>
+
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set X-Frame-Options "SAMEORIGIN"
+    Header set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>

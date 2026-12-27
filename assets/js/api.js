@@ -1,12 +1,65 @@
 /**
- * API İstemcisi ve IndexedDB Çevrimdışı Kuyruk Yöneticisi
+ * API İstemcisi ve Güçlendirilmiş IndexedDB Çevrimdışı Kuyruk Yöneticisi
+ * - Benzersiz işlem kimliği (idempotency_key)
+ * - İşletme bazlı kesin izolasyon (her kuyruk öğesi kendi farm_id'sine gönderilir)
+ * - Çakışma / hata yönetimi ve tekrar gönderim
  */
 window.CinarAPI = (() => {
   const DB_NAME = 'CinarOfflineDB';
-  const DB_VER = 1;
+  const DB_VER = 2;
   let idb = null;
   let csrfToken = '';
-  let activeFarmId = Number(localStorage.getItem('cinarActiveFarmId') || 1);
+  const ownerKey = 'ovaSessionUser';
+  let owner = 0;
+  let activeFarmId = 0;
+  let access = null;
+
+  function setFarmId(id) {
+    activeFarmId = Number(id) || 0;
+    if (owner && activeFarmId) localStorage.setItem('ovaFarm:' + owner, String(activeFarmId));
+  }
+
+  function startSession(user, token) {
+    owner = Number(user.id);
+    csrfToken = token || '';
+    const ids = user.farm_ids || [];
+    access = { role: user.role, ids };
+    const previous = Number(localStorage.getItem('ovaFarm:' + owner));
+    setFarmId(ids.includes(previous) ? previous : ids[0]);
+    sessionStorage.setItem(ownerKey, String(owner));
+    localStorage.setItem(ownerKey, String(owner));
+    updateQueueBadge();
+  }
+
+  function resumeOffline() {
+    const saved = sessionStorage.getItem(ownerKey);
+    if (!saved || saved !== localStorage.getItem(ownerKey)) return false;
+    owner = Number(saved);
+    activeFarmId = Number(localStorage.getItem('ovaFarm:' + owner));
+    return owner > 0 && activeFarmId > 0;
+  }
+
+  function endSession() {
+    if (localStorage.getItem(ownerKey) === String(owner)) localStorage.removeItem(ownerKey);
+    sessionStorage.removeItem(ownerKey);
+    owner = activeFarmId = 0;
+    access = null;
+    csrfToken = '';
+    updateQueueBadge();
+  }
+
+  window.addEventListener('storage', event => {
+    if (event.key === ownerKey && owner && event.newValue !== String(owner)) {
+      window.dispatchEvent(new CustomEvent('cinar:unauthorized'));
+    }
+  });
+
+  function generateTxId() {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+      return 'ova-' + window.crypto.randomUUID();
+    }
+    return 'ova-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  }
 
   function openIDB() {
     if (idb) return Promise.resolve(idb);
@@ -23,20 +76,34 @@ window.CinarAPI = (() => {
   }
 
   async function cacheSet(key, value) {
+    if (!owner) return;
+    key = owner + ':' + key;
     try {
       const db = await openIDB();
       const tx = db.transaction('cache', 'readwrite');
       tx.objectStore('cache').put({ key, value, updated_at: Date.now() });
+      await new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error);
+      });
     } catch (_) {}
   }
 
   async function cacheGet(key) {
+    if (!owner) return null;
+    key = owner + ':' + key;
     try {
       const db = await openIDB();
       return new Promise((resolve) => {
         const tx = db.transaction('cache', 'readonly');
         const req = tx.objectStore('cache').get(key);
-        req.onsuccess = () => resolve(req.result ? req.result.value : null);
+        req.onsuccess = () => {
+          const data = req.result?.value;
+          if (!data || !owner || Number(data.current_user?.id) !== owner) return resolve(null);
+          if (access && (data.current_user.role !== access.role || !access.ids.includes(Number(data.active_farm_id))
+              || data.farms.some(f => !access.ids.includes(Number(f.id))))) return resolve(null);
+          resolve(data);
+        };
         req.onerror = () => resolve(null);
       });
     } catch (_) { return null; }
@@ -44,51 +111,52 @@ window.CinarAPI = (() => {
 
   async function queueAdd(item) {
     const db = await openIDB();
+    const txId = item.body.idempotency_key;
     return new Promise((resolve, reject) => {
       const tx = db.transaction('queue', 'readwrite');
       const req = tx.objectStore('queue').add({
         ...item,
-        farm_id: activeFarmId,
+        client_tx_id: txId,
         created_at: new Date().toISOString(),
+        retries: 0,
         status: 'pending',
         error: null,
       });
-      req.onsuccess = () => { updateQueueBadge(); resolve(req.result); };
+      tx.oncomplete = () => { updateQueueBadge(); resolve(req.result); };
+      tx.onabort = () => reject(tx.error);
       req.onerror = () => reject(req.error);
     });
   }
 
-  async function queueList() {
-    const db = await openIDB();
-    return new Promise((resolve) => {
-      const tx = db.transaction('queue', 'readonly');
-      const req = tx.objectStore('queue').getAll();
-      req.onsuccess = () => resolve(req.result || []);
-      req.onerror = () => resolve([]);
-    });
+  async function queueList(filterFarmId = null) {
+    try {
+      const db = await openIDB();
+      return await new Promise((resolve) => {
+        const tx = db.transaction('queue', 'readonly');
+        const req = tx.objectStore('queue').getAll();
+        req.onsuccess = () => {
+          // Eski, sahibi belirtilmemiş kayıtları başka bir hesaba devretme.
+          const all = (req.result || []).filter(x => owner && x.user_id === owner && Number.isSafeInteger(x.farm_id) && x.farm_id > 0);
+          resolve(filterFarmId ? all.filter(x => Number(x.farm_id) === Number(filterFarmId)) : all);
+        };
+        req.onerror = () => resolve([]);
+      });
+    } catch (_) { return []; }
   }
 
-  async function queueUpdate(id, patch) {
+  async function changeQueuedItem(id, patch) {
     const db = await openIDB();
     return new Promise((resolve, reject) => {
       const tx = db.transaction('queue', 'readwrite');
       const store = tx.objectStore('queue');
-      const getReq = store.get(id);
-      getReq.onsuccess = () => {
-        if (!getReq.result) return resolve();
-        store.put({ ...getReq.result, ...patch });
-        tx.oncomplete = () => { updateQueueBadge(); resolve(); };
+      const req = store.get(id);
+      req.onsuccess = () => {
+        if (!owner || req.result?.user_id !== owner) return;
+        if (patch) store.put({ ...req.result, ...patch });
+        else store.delete(id);
       };
-      getReq.onerror = () => reject(getReq.error);
-    });
-  }
-
-  async function queueDelete(id) {
-    const db = await openIDB();
-    return new Promise((resolve) => {
-      const tx = db.transaction('queue', 'readwrite');
-      tx.objectStore('queue').delete(id);
       tx.oncomplete = () => { updateQueueBadge(); resolve(); };
+      tx.onabort = () => reject(tx.error);
     });
   }
 
@@ -97,8 +165,10 @@ window.CinarAPI = (() => {
     const badge = document.getElementById('queueCountBadge');
     const dot = document.getElementById('networkDot');
     const txt = document.getElementById('networkStatusText');
+    const offlineBanner = document.getElementById('offlineStatusBanner');
     if (dot) dot.classList.toggle('offline', !navigator.onLine);
     if (txt) txt.textContent = navigator.onLine ? 'Çevrimiçi' : 'Çevrimdışı';
+    if (offlineBanner) offlineBanner.classList.toggle('hidden', navigator.onLine);
     if (badge) {
       badge.textContent = String(list.length);
       badge.classList.toggle('hidden', list.length === 0);
@@ -107,26 +177,41 @@ window.CinarAPI = (() => {
 
   async function request(route, options = {}) {
     const method = (options.method || 'GET').toUpperCase();
+    const targetFarmId = Number(options.farmId ?? activeFarmId);
+    const userId = owner;
     const headers = { ...(options.headers || {}) };
     if (!(options.body instanceof FormData)) {
       headers['Content-Type'] = 'application/json';
     }
+    if (userId && !route.startsWith('auth/')) headers['X-User-Id'] = String(userId);
     if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
-    headers['X-Farm-Id'] = String(activeFarmId);
+    if (targetFarmId > 0) headers['X-Farm-Id'] = String(targetFarmId);
 
-    const url = `api/index.php?route=${encodeURIComponent(route)}&farm_id=${activeFarmId}` +
+    const url = `api/index.php?route=${encodeURIComponent(route)}` +
+      (targetFarmId > 0 ? `&farm_id=${targetFarmId}` : '') +
       (options.query ? `&${options.query}` : '');
 
-    // AI istekleri çevrimdışı kuyruğa ALINMAZ (anlık yanıt beklenir; kuyruğa alınırsa 'isim: undefined' gibi sonuçlar doğar).
+    // AI ve dosya yükleme / auth istekleri çevrimdışı kuyruğa alınmaz
     const isAi = route.startsWith('ai/');
-    const noQueue = options.skipQueue || isAi;
+    const isAuth = route.startsWith('auth/');
+    const isForm = options.body instanceof FormData;
+    const sensitive = /^(settings|users|backups|iot|user)(\/|$)/.test(route);
+    const noQueue = options.skipQueue || isAi || isAuth || isForm || sensitive;
 
-    if (!navigator.onLine && method !== 'GET' && !noQueue) {
-      await queueAdd({ route, method, body: options.bodyObj || null, label: options.label || route });
+    let bodyObj = options.bodyObj || null;
+    if (method !== 'GET' && !noQueue) {
+      bodyObj = { ...bodyObj, idempotency_key: bodyObj?.idempotency_key || generateTxId() };
+    }
+    async function enqueue() {
+      if (!userId || userId !== owner || !Number.isSafeInteger(targetFarmId) || targetFarmId < 1) {
+        throw new Error('Bekleyen işlem için oturum ve işletme gereklidir.');
+      }
+      await queueAdd({ route, method, body: bodyObj, user_id: userId, farm_id: targetFarmId, label: options.label || route });
       return { ok: true, queued: true, offline: true };
     }
-    if (!navigator.onLine && isAi) {
-      throw new Error('Çevrimdışıyken AI kullanılamaz.');
+    if (!navigator.onLine) {
+      if (method !== 'GET' && !noQueue) return enqueue();
+      throw new TypeError('Bu işlem için internet bağlantısı gerekiyor.');
     }
 
     const controller = new AbortController();
@@ -139,41 +224,62 @@ window.CinarAPI = (() => {
         headers,
         credentials: 'same-origin',
         signal: controller.signal,
-        body: options.body || (options.bodyObj ? JSON.stringify(options.bodyObj) : undefined),
+        body: options.body || (bodyObj ? JSON.stringify(bodyObj) : undefined),
       });
       const data = await res.json().catch(() => ({ ok: false, error: 'Sunucu yanıtı okunamadı' }));
-      if (!res.ok) {
-        if (res.status === 401 && route !== 'auth/login' && route !== 'auth/session') {
+      if (!res.ok || data.ok === false) {
+        if (res.status === 401 && !isAuth && owner === userId) {
           window.dispatchEvent(new CustomEvent('cinar:unauthorized'));
         }
-        throw new Error(data.error || `HTTP ${res.status}`);
+        const err = new Error(data.error || `HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
       }
       return data;
     } catch (err) {
       if (err.name === 'AbortError') {
         throw new Error(isAi ? 'AI yanıtı zaman aşımına uğradı. Lütfen tekrar deneyin.' : 'Sunucu yanıt vermedi (zaman aşımı).');
       }
-      if (method !== 'GET' && !noQueue && (!navigator.onLine || err.name === 'TypeError')) {
-        await queueAdd({ route, method, body: options.bodyObj || null, label: options.label || route });
-        return { ok: true, queued: true, offline: true };
-      }
+      if (method !== 'GET' && !noQueue && err.name === 'TypeError') return enqueue();
       throw err;
     } finally {
       clearTimeout(timer);
     }
   }
 
-  async function syncQueue() {
-    if (!navigator.onLine) return { synced: 0, failed: 0 };
-    const items = await queueList();
+  let syncing = null;
+  function syncQueue(onlyFarmId = null, onlyId = null) {
+    if (syncing) return syncing;
+    const userId = owner;
+    const run = () => sendQueued(userId, onlyFarmId, onlyId);
+    const work = navigator.locks ? navigator.locks.request('ova-sync-' + userId, run) : run();
+    syncing = work.finally(() => { syncing = null; });
+    return syncing;
+  }
+
+  async function sendQueued(userId, onlyFarmId, onlyId) {
+    if (!navigator.onLine || !userId || userId !== owner) return { synced: 0, failed: 0 };
+    const items = await queueList(onlyFarmId);
     let synced = 0, failed = 0;
     for (const item of items) {
+      if (owner !== userId || item.user_id !== owner) break;
+      if (onlyId !== null && item.id !== onlyId) continue;
       try {
-        await request(item.route, { method: item.method, bodyObj: item.body, skipQueue: true });
-        await queueDelete(item.id);
+        await request(item.route, {
+          method: item.method,
+          bodyObj: item.body,
+          farmId: item.farm_id,
+          skipQueue: true,
+        });
+        await changeQueuedItem(item.id);
         synced++;
       } catch (e) {
-        await queueUpdate(item.id, { status: 'conflict_or_error', error: e.message });
+        const isConflict = e.status === 409 || e.status === 403 || e.status === 404 || e.status === 400;
+        await changeQueuedItem(item.id, {
+          status: isConflict ? 'conflict' : 'retry_pending',
+          retries: Number(item.retries || 0) + 1,
+          error: e.message,
+        });
         failed++;
       }
     }
@@ -181,28 +287,17 @@ window.CinarAPI = (() => {
     return { synced, failed };
   }
 
-  window.addEventListener('online', () => {
-    updateQueueBadge();
-    syncQueue().then(r => {
-      if (r.synced > 0 && window.CinarUI) {
-        window.CinarUI.toast(`${r.synced} bekleyen çevrimdışı işlem senkronize edildi.`);
-        if (window.reloadFarmData) window.reloadFarmData();
-      }
-    });
-  });
   window.addEventListener('offline', updateQueueBadge);
 
   return {
-    setCsrf(t) { csrfToken = t || ''; },
-    getCsrf() { return csrfToken; },
-    setFarmId(id) { activeFarmId = Number(id) || 1; localStorage.setItem('cinarActiveFarmId', String(activeFarmId)); },
+    startSession, endSession, resumeOffline, setFarmId,
+    getUserId() { return owner; },
     getFarmId() { return activeFarmId; },
     request,
     cacheSet,
     cacheGet,
     queueList,
-    queueUpdate,
-    queueDelete,
+    queueDelete: id => changeQueuedItem(id),
     syncQueue,
     updateQueueBadge,
   };

@@ -18,7 +18,8 @@ window.CinarModules = (() => {
     employees: { title: 'Çalışanlar ve Görevler', desc: 'Personel listesi ve tarla/hayvan/ekipman bağlantılı günlük iş takibi.', addLabel: 'Yeni Görev' },
     contacts: { title: 'Müşteriler ve Tedarikçiler', desc: 'Müşteri ve tedarikçi rehberi ile cari iletişim bilgileri.', addLabel: 'Yeni Kişi / Firma' },
     orders: { title: 'Satış ve Siparişler', desc: 'Hayvan, süt ve hasat satış siparişleri ile otomatik finans entegrasyonu.', addLabel: 'Yeni Sipariş' },
-    calendar: { title: 'Takvim', desc: 'Görevler, aşı tarihleri, hasat planları ve işletme etkinlikleri.', addLabel: 'Yeni Etkinlik' },
+    calendar: { title: 'Takvim', desc: 'Görevler, aşı tarihleri, hasat, bakım ve sipariş planları.', addLabel: 'Yeni Etkinlik' },
+    iot: { title: 'IoT Sensörler', desc: 'Raspberry Pi, ESP32 ve Arduino cihazları için kimlik doğrulamalı sensör ve eşik uyarı katmanı.', addLabel: 'Yeni IoT Cihazı' },
     ai: { title: 'AI Asistanı', desc: 'İşletme verilerinize dayalı sohbet, sesli komut, fotoğraf analizi ve onaylı işlem taslakları.', addLabel: null },
     reports: { title: 'Raporlar', desc: 'Gerçek kayıtlarla beslenen finans, hayvancılık ve tarımsal üretim analizleri.', addLabel: null },
     notifications: { title: 'Bildirimler', desc: 'Düşük stok, yaklaşan aşı ve hava durumu uyarıları.', addLabel: null },
@@ -62,9 +63,9 @@ window.CinarModules = (() => {
   }
 
   function applyBrandSettings(s) {
-    const name = (s?.brand_name || 'Güven Kasap').trim();
-    const sub = (s?.brand_subtitle || 'Akıllı Çiftlik Platformu').trim();
-    const logo = (s?.brand_logo || '').trim();
+    const name = (s?.brand_name || 'OVA').trim();
+    const sub = (s?.brand_subtitle || 'Akıllı Çiftlik 3.0').trim();
+    const logo = (s?.brand_logo || 'assets/ova.svg').trim();
     document.title = `${name} | ${sub}`;
     ['authBrandName', 'sidebarBrandName'].forEach(id => {
       const el = document.getElementById(id);
@@ -184,37 +185,97 @@ window.CinarModules = (() => {
 
     // 2. ARAZİ VE HARİTA
     else if (page === 'fields') {
+      if (window.CinarParcel?.hydrateFromState) window.CinarParcel.hydrateFromState(state);
       const rows = state.fields || [];
+      const archives = state.parcel_archives || [];
       const totalDekar = rows.reduce((a, b) => a + Number(b.area_dekar || 0), 0);
+      const totalDeed = rows.reduce((a, b) => a + Number(b.deed_area_dekar || 0), 0);
       summaryEl.classList.remove('hidden');
       summaryEl.innerHTML = `
         <article class="stat-card"><div class="stat-top"><span>Toplam Arazi</span></div><strong>${rows.length}</strong></article>
-        <article class="stat-card"><div class="stat-top"><span>Toplam Dekar</span></div><strong>${totalDekar.toLocaleString('tr-TR')} da</strong></article>
-        <article class="stat-card"><div class="stat-top"><span>Toplam Hektar</span></div><strong>${(totalDekar / 10).toFixed(2)} ha</strong></article>
-        <article class="stat-card"><div class="stat-top"><span>Harita Sağlayıcı</span></div><strong>${esc(state.settings?.map_provider || 'osm')}</strong></article>
+        <article class="stat-card"><div class="stat-top"><span>Ölçülen / Çizilen Alan</span></div><strong>${totalDekar.toLocaleString('tr-TR')} da</strong></article>
+        <article class="stat-card"><div class="stat-top"><span>Tapu Alanı Toplamı</span></div><strong>${totalDeed > 0 ? totalDeed.toLocaleString('tr-TR') + ' da' : '—'}</strong></article>
+        <article class="stat-card"><div class="stat-top"><span>Kalıcı Parsel Arşivi</span></div><strong>${archives.length} parsel</strong></article>
       `;
 
       const expBtn = document.createElement('button');
       expBtn.type = 'button';
       expBtn.className = 'btn-outline extra-head-btn';
+      expBtn.textContent = 'GeoJSON Dışa Aktar';
+      expBtn.onclick = () => window.CinarMap.exportGeoJson(rows);
+
+      const impBtn = document.createElement('button');
+      impBtn.type = 'button';
+      impBtn.className = 'btn-outline extra-head-btn';
+      impBtn.textContent = 'GeoJSON İçe Aktar';
+      impBtn.onclick = () => {
+        const inp = document.createElement('input');
+        inp.type = 'file';
+        inp.accept = '.geojson,.json';
+        inp.onchange = async () => {
+          const f = inp.files?.[0];
+          if (!f) return;
+          try {
+            const doc = JSON.parse(await f.text());
+            const features = doc.type === 'FeatureCollection' ? doc.features : [doc];
+            if (!features?.length) throw new Error('GeoJSON dosyasında geometri yok.');
+            if (features.length === 1) {
+              const parsed = window.CinarParcel.parse(features[0]);
+              const p = features[0].properties || {};
+              openFieldModal({
+                name: p.name || p.ad || '',
+                city: p.il || p.city || '',
+                district: p.ilce || p.district || '',
+                neighborhood: p.mahalle || p.neighborhood || '',
+                block_no: p.adaNo ?? p.block_no ?? '',
+                parcel_no: p.parselNo || p.parcel_no || '',
+                deed_area_dekar: p.deed_area_dekar ?? p.tapu_alani ?? '',
+                boundary_source: 'GeoJSON İçe Aktarım',
+                boundary_verified: 'arsiv',
+                boundary_checked_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
+                ...parsed,
+              }, reload);
+            } else {
+              const items = window.CinarParcel.extractArchivePayload({ features });
+              const result = await window.CinarParcel.persistArchiveItems(items);
+              toast(result.queued ? 'Parseller bağlantı sağlandığında gönderilecek.' : `${items.length} parsel işletme arşivine eklendi.`);
+              reload();
+            }
+          } catch (err) {
+            toast(err.message || 'GeoJSON okunamadı.');
+          }
+        };
+        inp.click();
+      };
+
       const parcelBtn = document.createElement('button');
       parcelBtn.type = 'button';
       parcelBtn.className = 'btn-outline extra-head-btn';
       parcelBtn.textContent = 'Ada / Parsel ile ekle';
-      parcelBtn.onclick = () => openFieldModal({parcelMode:true},reload);
-      headActions.prepend(parcelBtn);
-      expBtn.textContent = 'GeoJSON Dışa Aktar';
-      expBtn.onclick = () => window.CinarMap.exportGeoJson(rows);
+      parcelBtn.onclick = () => openFieldModal({ parcelMode: true }, reload);
+
       headActions.prepend(expBtn);
+      headActions.prepend(impBtn);
+      headActions.prepend(parcelBtn);
+
+      const verifiedLabel = (v) => ({
+        dogrulandi: '<span class="badge badge-green">Doğrulandı</span>',
+        arsiv: '<span class="badge badge-green">Kalıcı Arşiv</span>',
+        cizim: '<span class="badge badge-orange">Harita Çizimi</span>',
+        manuel: '<span class="badge badge-gray">Manuel</span>',
+      }[v] || '<span class="badge badge-gray">Manuel</span>');
 
       customTop.classList.remove('hidden');
       customTop.innerHTML = `
         <div class="panel">
           <div class="map-toolbar">
-            <div><span class="section-kicker">İNTERAKTİF HARİTA</span><h3>Arazi Sınırları ve Konumlar</h3></div>
-            <small style="color:var(--muted)">Sol üstteki çizim araçlarıyla çokgen çizerek otomatik dekar hesabı yapabilirsiniz.</small>
+            <div><span class="section-kicker">İNTERAKTİF HARİTA &amp; KATMANLAR</span><h3>Arazi Sınırları, Sulama &amp; Yükselti</h3></div>
+            <small style="color:var(--muted)">Sağ üstten Uydu / Standart / Yükselti katmanı seçebilir, sol araçlarla çokgen çizebilir, düzenleyebilir veya silebilirsiniz.</small>
           </div>
           <div id="fieldsMap" class="map-container"></div>
+          ${archives.length ? `<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:700;font-size:12px">İşletmeye Özel Kalıcı Parsel Arşivi (${archives.length} parsel kayıtlı)</summary>
+            <div class="kv-grid" style="margin-top:8px">${archives.slice(0, 12).map(pa => `<div class="kv-item" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><strong>${esc(pa.city)} / ${esc(pa.district)} · ${esc(pa.neighborhood)}</strong><small>Ada ${esc(pa.block_no)} / Parsel ${esc(pa.parcel_no)} · ${Number(pa.area_dekar || 0)} da · ${esc(pa.source || '')}</small></div>${pa.id ? `<button type="button" class="btn-xs danger" onclick="window._cinarDelete('parcel-archives',${pa.id})">Sil</button>` : '<small>Gönderim bekliyor</small>'}</div>`).join('')}</div>
+          </details>` : ''}
         </div>`;
 
       setTimeout(() => {
@@ -222,11 +283,46 @@ window.CinarModules = (() => {
           farm: activeFarm,
           fields: rows,
           barns: state.barns || [],
+          equipment: state.equipment || [],
           provider: state.settings?.map_provider || 'osm',
           onFieldClick: (f) => openFieldDetail(f, state),
           onPolygonCreated: ({ geojson, dekar, lat, lng }) => {
-            openFieldModal({ area_dekar: dekar, area_hectare: (dekar / 10).toFixed(4), latitude: lat.toFixed(6), longitude: lng.toFixed(6), polygon_geojson: JSON.stringify(geojson) }, reload);
-          }
+            openFieldModal({
+              area_dekar: dekar,
+              area_hectare: (dekar / 10).toFixed(4),
+              latitude: lat.toFixed(6),
+              longitude: lng.toFixed(6),
+              polygon_geojson: JSON.stringify(geojson.geometry || geojson),
+              boundary_source: 'Harita Çizimi',
+              boundary_verified: 'cizim',
+              boundary_checked_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
+            }, reload);
+          },
+          onPolygonEdited: async ({ fieldId, geojson, dekar, lat, lng }) => {
+            await api.request(`fields/${fieldId}`, {
+              method: 'PUT',
+              bodyObj: {
+                polygon_geojson: JSON.stringify(geojson),
+                area_dekar: dekar,
+                area_hectare: Number((dekar / 10).toFixed(4)),
+                latitude: Number(lat.toFixed(7)),
+                longitude: Number(lng.toFixed(7)),
+                boundary_source: 'Harita Düzenleme',
+                boundary_verified: 'cizim',
+                boundary_checked_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
+              },
+            });
+            toast(`Arazi sınırı güncellendi (${dekar} da).`);
+            reload();
+          },
+          onPolygonDeleted: async (fieldId) => {
+            await api.request(`fields/${fieldId}`, {
+              method: 'PUT',
+              bodyObj: { polygon_geojson: '', boundary_verified: 'manuel', boundary_source: 'Sınır Silindi' },
+            });
+            toast('Harita sınırı kaldırıldı.');
+            reload();
+          },
         });
       }, 50);
 
@@ -234,12 +330,12 @@ window.CinarModules = (() => {
       document.getElementById('moduleContent').innerHTML = renderTable({
         caption: 'Araziler listesi',
         columns: [
-          { label: 'Arazi Adı', render: r => `<strong>${esc(r.name)}</strong>` },
+          { label: 'Arazi Adı', render: r => `<strong>${esc(r.name)}</strong>${r.irrigation_type ? `<br><small>${esc(r.irrigation_type)}</small>` : ''}` },
           { label: 'Tür', render: r => statusBadge(r.field_type) },
           { label: 'İl / İlçe', render: r => esc([r.city, r.district].filter(Boolean).join(' / ') || '—') },
-          { label: 'Ada / Parsel', render: r => r.parcel_no ? esc(r.neighborhood+' · '+r.block_no+'/'+r.parcel_no) : '—' },
-          { label: 'Büyüklük', render: r => `${Number(r.area_dekar || 0)} da (${Number(r.area_hectare || 0)} ha)` },
-          { label: 'Toprak', key: 'soil_type' },
+          { label: 'Ada / Parsel', render: r => r.parcel_no ? esc(r.neighborhood + ' · ' + r.block_no + '/' + r.parcel_no) : '—' },
+          { label: 'Ölçülen / Tapu Alanı', render: r => `<b>${Number(r.area_dekar || 0)} da</b>${r.deed_area_dekar ? `<br><small>Tapu: ${Number(r.deed_area_dekar)} da</small>` : ''}` },
+          { label: 'Doğrulama & Kaynak', render: r => `${verifiedLabel(r.boundary_verified)}<br><small>${esc(r.boundary_source || '—')}</small>` },
           { label: 'İşlem', render: r => `<div class="row-actions">
             <button type="button" class="btn-xs" onclick="window._cinarFieldDetail(${r.id})">Detay</button>
             <button type="button" class="btn-xs" onclick="window._cinarEditField(${r.id})">Düzenle</button>
@@ -251,10 +347,20 @@ window.CinarModules = (() => {
       addBtn.onclick = () => openFieldModal(null, reload);
     }
 
-    // 3. BİTKİSEL ÜRETİM
+    // 3. BİTKİSEL ÜRETİM & TOPRAK ANALİZİ
     else if (page === 'crops') {
       const rows = state.crops || [];
+      const soils = state.soil_analyses || [];
+      const fieldObjMap = Object.fromEntries((state.fields || []).map(f => [Number(f.id), f]));
       const fieldMap = Object.fromEntries((state.fields || []).map(f => [Number(f.id), f.name]));
+
+      const soilBtn = document.createElement('button');
+      soilBtn.type = 'button';
+      soilBtn.className = 'btn-outline extra-head-btn';
+      soilBtn.textContent = '+ Toprak Analizi';
+      soilBtn.onclick = () => openSoilAnalysisModal(state, reload);
+      headActions.prepend(soilBtn);
+
       const bySeason = {};
       rows.forEach(c => {
         const s = c.season || 'Belirsiz';
@@ -265,8 +371,40 @@ window.CinarModules = (() => {
         bySeason[s].count++;
       });
       const seasonsHtml = Object.entries(bySeason).map(([s, v]) => `<div class="kv-item"><strong>Sezon ${esc(s)} (${v.count} ekim)</strong><small>Maliyet: ${money(v.cost)} · Gelir: ${money(v.rev)} · Hasat: ${v.harvest.toLocaleString('tr-TR')} kg</small></div>`).join('');
+      const soilsHtml = soils.slice(0, 6).map(sa => `<div class="kv-item" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><strong>${esc(fieldMap[Number(sa.field_id)] || '#' + sa.field_id)} (${esc(sa.analysis_date)})</strong><small>pH: ${sa.ph ?? '—'} · N: ${esc(sa.nitrogen || '—')} · P: ${esc(sa.phosphorus || '—')} · K: ${esc(sa.potassium || '—')}</small></div><button type="button" class="btn-xs danger" onclick="window._cinarDelete('soil-analyses',${sa.id})">Sil</button></div>`).join('');
+
       customTop.classList.remove('hidden');
-      customTop.innerHTML = `<div class="panel"><div class="panel-head"><div><span class="section-kicker">SEZON KARŞILAŞTIRMASI</span><h3>Sezonlara Göre Üretim Özeti</h3></div></div><div class="kv-grid" style="margin-top:10px">${seasonsHtml || '<small style="color:var(--muted)">Henüz ekim kaydı yok.</small>'}</div></div>`;
+      customTop.innerHTML = `
+        <div class="panel" style="margin-bottom:14px">
+          <div class="panel-head">
+            <div><span class="section-kicker">SEZON &amp; ROTASYON KARŞILAŞTIRMASI</span><h3>Sezon Özeti &amp; Sulama Göstergesi</h3></div>
+            <button type="button" class="btn-outline" id="cropWeatherCheckBtn">Open-Meteo Sulama / Don Kontrolü</button>
+          </div>
+          <div id="cropWeatherBanner" style="margin-top:10px;font-size:12px"></div>
+          <div class="kv-grid" style="margin-top:10px">${seasonsHtml || '<small style="color:var(--muted)">Henüz ekim kaydı yok.</small>'}</div>
+          <div class="advisory-disclaimer">Not: Sulama ve gübreleme göstergeleri yalnızca kayıt ve planlama destek amaçlıdır; tarım uzmanı kararının yerine geçmez ve fiziksel pompa çalıştırmaz.</div>
+        </div>
+        ${soils.length ? `<div class="panel"><div class="panel-head"><div><span class="section-kicker">TOPRAK ANALİZLERİ</span><h3>Son Toprak Laboratuvar Kayıtları (${soils.length})</h3></div></div><div class="kv-grid" style="margin-top:10px">${soilsHtml}</div></div>` : ''}`;
+
+      setTimeout(() => {
+        const cwBtn = document.getElementById('cropWeatherCheckBtn');
+        if (cwBtn) {
+          cwBtn.onclick = async () => {
+            const out = document.getElementById('cropWeatherBanner');
+            out.textContent = 'Open-Meteo tahminleri alınıyor...';
+            try {
+              const w = await api.request('weather');
+              if (!w.ok) { out.textContent = w.error || 'Veri alınamadı.'; return; }
+              const rain3 = (w.daily || []).slice(0, 3).reduce((a, d) => a + Number(d.precipitation || 0), 0);
+              const et3 = (w.daily || []).slice(0, 3).reduce((a, d) => a + Number(d.et0 || 0), 0);
+              const fetched = w.fetched_at ? new Date(w.fetched_at).toLocaleString('tr-TR') : 'Şimdi';
+              out.innerHTML = `<div class="kv-item"><strong>${w.current?.temp ?? '—'}°C</strong> · 3 Günlük Yağış: <b>${rain3.toFixed(1)} mm</b>${et3 > 0 ? ` · Tahmini ET0: <b>${et3.toFixed(1)} mm</b>` : ''} · <small>Veri zamanı: ${esc(fetched)}</small>${(w.alerts || []).length ? `<br><span style="color:#c94b12">${w.alerts.map(esc).join(' | ')}</span>` : ''}</div>`;
+            } catch (err) {
+              out.textContent = err.message || 'Hava durumu alınamadı.';
+            }
+          };
+        }
+      }, 0);
 
       document.getElementById('recordCount').textContent = `${rows.length} ekim kaydı`;
       document.getElementById('moduleContent').innerHTML = renderTable({
@@ -275,7 +413,13 @@ window.CinarModules = (() => {
           { label: 'Ürün / Çeşit', render: r => `<strong>${esc(r.crop_name)}</strong><br><small>${esc(r.seed_type || '')}</small>` },
           { label: 'Arazi', render: r => esc(fieldMap[Number(r.field_id)] || '—') },
           { label: 'Sezon', key: 'season' },
-          { label: 'Ekim / Tahmini Hasat', render: r => `${esc(r.sowing_date || '—')} → ${esc(r.expected_harvest_date || '—')}` },
+          { label: 'Ekim / Hasat', render: r => `${esc(r.sowing_date || '—')} → ${esc(r.actual_harvest_date || r.expected_harvest_date || '—')}` },
+          { label: 'Verim & Dekar Maliyeti', render: r => {
+            const da = Number(fieldObjMap[Number(r.field_id)]?.area_dekar || 0);
+            const yld = da > 0 && r.harvest_amount ? `${(Number(r.harvest_amount) / da).toFixed(1)} kg/da` : (r.harvest_amount ? `${r.harvest_amount} ${r.harvest_unit || 'kg'}` : '—');
+            const cpd = da > 0 ? `${money(Number(r.production_cost || 0) / da)}/da` : '—';
+            return `<b>${yld}</b><br><small>${cpd}</small>`;
+          } },
           { label: 'Maliyet / Gelir', render: r => `${money(r.production_cost)} / ${money(r.sales_revenue)}` },
           { label: 'Durum', render: r => statusBadge(r.status) },
           { label: 'İşlem', render: r => `<div class="row-actions">
@@ -290,9 +434,11 @@ window.CinarModules = (() => {
       addBtn.onclick = () => openCropModal(state, reload);
     }
 
-    // 4. HAYVANLAR
+    // 4. HAYVANLAR & SÜT YÖNETİMİ
     else if (page === 'animals') {
       const rows = (state.animals || []).filter(a => (a.status || 'aktif') === 'aktif');
+      const milkTanks = state.milk_tanks || [];
+      const milkRecords = state.milk_records || [];
       let viewMode = window._cinarAnimalView || 'cards';
       filterBar.innerHTML = `
         <select id="animalTypeFilter" aria-label="Tür filtrele">
@@ -302,6 +448,20 @@ window.CinarModules = (() => {
           <option value="Kanatlı">Kanatlı</option>
         </select>
         <button type="button" class="btn-outline" id="toggleAnimalViewBtn">${viewMode === 'cards' ? 'Tablo Görünümü' : 'Kart Görünümü'}</button>`;
+
+      const milkRecBtn = document.createElement('button');
+      milkRecBtn.type = 'button';
+      milkRecBtn.className = 'btn-outline extra-head-btn';
+      milkRecBtn.textContent = '+ Günlük Süt Kaydı';
+      milkRecBtn.onclick = () => openMilkRecordModal(state, reload);
+      headActions.prepend(milkRecBtn);
+
+      const milkTankBtn = document.createElement('button');
+      milkTankBtn.type = 'button';
+      milkTankBtn.className = 'btn-outline extra-head-btn';
+      milkTankBtn.textContent = '+ Süt Tankı';
+      milkTankBtn.onclick = () => openMilkTankModal(reload);
+      headActions.prepend(milkTankBtn);
 
       const csvAnimalBtn = document.createElement('button');
       csvAnimalBtn.type = 'button';
@@ -313,6 +473,34 @@ window.CinarModules = (() => {
         rows.map(r => [r.tag_id, r.name || '', r.type, r.breed || '', r.sex, r.age || '', r.barn_name || '', r.compartment_name || ''])
       );
       headActions.prepend(csvAnimalBtn);
+
+      const totalMilkL = milkRecords.reduce((a, b) => a + Number(b.liters || 0), 0);
+      const totalSoldL = milkRecords.reduce((a, b) => a + Number(b.sold_liters || 0), 0);
+      const totalWasteL = milkRecords.reduce((a, b) => a + Number(b.waste_liters || 0), 0);
+      const totalMilkSales = milkRecords.reduce((a, b) => a + Number(b.sale_amount || 0), 0);
+      if (milkTanks.length || milkRecords.length) {
+        customTop.classList.remove('hidden');
+        customTop.innerHTML = `
+          <div class="panel">
+            <div class="panel-head">
+              <div><span class="section-kicker">SÜT TANKLARI &amp; GÜNLÜK ÜRETİM</span><h3>Süt Soğutma Tankları (${milkTanks.length}) · Toplam Sağılan: ${totalMilkL.toLocaleString('tr-TR')} L</h3><p>Satılan ${totalSoldL.toLocaleString('tr-TR')} L · Fire ${totalWasteL.toLocaleString('tr-TR')} L · Süt Satış Geliri: ${money(totalMilkSales)}</p></div>
+            </div>
+            <div class="milk-tank-grid">
+              ${milkTanks.map(t => {
+                const pct = t.capacity_liters > 0 ? Math.min(100, Math.round((Number(t.current_liters || 0) / Number(t.capacity_liters)) * 100)) : 0;
+                return `<div class="milk-tank-card">
+                  <div style="display:flex;justify-content:space-between;align-items:center"><strong>${esc(t.name)}</strong><span class="badge badge-green">%${pct}</span></div>
+                  <div style="font-size:12px;margin:6px 0"><b>${Number(t.current_liters || 0).toLocaleString('tr-TR')}</b> / ${Number(t.capacity_liters || 0).toLocaleString('tr-TR')} L${t.temperature_c !== null && t.temperature_c !== undefined ? ` · ${t.temperature_c}°C` : ''}</div>
+                  <div class="vsc-track"><i style="width:${pct}%;background:#0284c7"></i></div>
+                  <div class="row-actions" style="margin-top:8px"><button type="button" class="btn-xs danger" onclick="window._cinarDelete('milk-tanks',${t.id})">Tankı Sil</button></div>
+                </div>`;
+              }).join('')}
+            </div>
+            ${milkRecords.length ? `<details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700;font-size:12px">Son Süt Kalite ve Üretim Kayıtları (${milkRecords.length})</summary>
+              <div class="kv-grid" style="margin-top:8px">${milkRecords.slice(0, 6).map(mr => `<div class="kv-item" style="display:flex;justify-content:space-between;align-items:center"><div><strong>${esc(mr.record_date)} (${esc(mr.shift)}) · ${mr.liters} L</strong><small>Kalite: ${esc(mr.quality_grade || 'A')}${mr.fat_pct ? ` · Yağ %${mr.fat_pct}` : ''}${mr.waste_liters > 0 ? ` · Fire: ${mr.waste_liters} L` : ''}${mr.sold_liters > 0 ? ` · Satılan ${Number(mr.sold_liters)} L` : ''}${mr.sale_amount > 0 ? ` · Satış: ${money(mr.sale_amount)}` : ''}</small></div><button type="button" class="btn-xs danger" onclick="window._cinarDelete('milk-records',${mr.id})">İptal et</button></div>`).join('')}</div>
+            </details>` : ''}
+          </div>`;
+      }
 
       const renderAnimalsView = () => {
         const val = document.getElementById('animalTypeFilter')?.value || '';
@@ -394,6 +582,9 @@ window.CinarModules = (() => {
       breedBtn.onclick = () => openBreedingModal(state, reload);
       headActions.prepend(breedBtn);
 
+      customTop.classList.remove('hidden');
+      customTop.innerHTML = `<div class="advisory-disclaimer" style="margin-top:0">Sağlık ve rasyon kayıtları yalnızca izleme ve kayıt destek amaçlıdır; veteriner hekim muayenesi olmadan otomatik ilaç dozu veya tedavi kararı vermez.</div>`;
+
       document.getElementById('recordCount').textContent = `${rows.length} sağlık kaydı`;
       document.getElementById('moduleContent').innerHTML = renderTable({
         caption: 'Sağlık ve veteriner kayıtları',
@@ -448,6 +639,23 @@ window.CinarModules = (() => {
       milkBtn.onclick = () => openStockModal(state, reload, { name: 'Günlük Süt Tankı', category: 'Süt / Ürün', unit: 'litre', amount: 120, min_limit: 40 });
       headActions.prepend(milkBtn);
 
+      if (['admin', 'manager'].includes(state.current_user.role)) {
+        const depot = document.createElement('button');
+        depot.type = 'button';
+        depot.className = 'btn-outline extra-head-btn';
+        depot.textContent = '+ Depo';
+        depot.onclick = () => openFormDialog({
+          kicker: 'STOK', title: 'Yeni Depo',
+          fieldsHtml: renderField({ name: 'name', label: 'Depo adı', required: true })
+            + renderField({ name: 'location', label: 'Konum' }),
+          onSubmit: async fd => {
+            const result = await api.request('warehouses', {method: 'POST', bodyObj: Object.fromEntries(fd)});
+            toast(result.queued ? 'Depo kaydı bağlantı sağlandığında gönderilecek.' : 'Depo eklendi.');
+            reload();
+          }
+        });
+        headActions.prepend(depot);
+      }
       const movBtn = document.createElement('button');
       movBtn.type = 'button';
       movBtn.className = 'btn-outline extra-head-btn';
@@ -483,14 +691,22 @@ window.CinarModules = (() => {
             : '<div class="empty-state"><div class="empty-icon"><i data-lucide="package"></i></div><b>Henüz stok kaydı yok</b><p>Saman balyası, yem silosu veya süt kabı ekleyebilirsiniz.</p></div>';
         } else {
           document.getElementById('recordCount').textContent = `${movements.length} hareket`;
+          const movBadge = {
+            giris: '<span class="badge badge-green">Giriş</span>',
+            cikis: '<span class="badge badge-orange">Tüketim / Çıkış</span>',
+            transfer: '<span class="badge badge-gray">Depo Transferi</span>',
+            satis: '<span class="badge badge-green">Satış</span>',
+            duzeltme: '<span class="badge badge-gray">Düzeltme</span>',
+            fire: '<span class="badge badge-red">Fire / Zayiat</span>',
+          };
           box.innerHTML = renderTable({
             caption: 'Stok hareket geçmişi',
             columns: [
               { label: 'Tarih', key: 'movement_date' },
-              { label: 'Ürün', render: r => `<strong>${esc(stockMap[Number(r.stock_item_id)]?.name || '#' + r.stock_item_id)}</strong>` },
-              { label: 'Tür', render: r => r.movement_type === 'giris' ? '<span class="badge badge-green">Giriş</span>' : '<span class="badge badge-orange">Çıkış</span>' },
+              { label: 'Ürün', render: r => `<strong>${esc(stockMap[Number(r.stock_item_id)]?.name || '#' + r.stock_item_id)}</strong>${r.lot_no ? `<br><small>Lot: ${esc(r.lot_no)}</small>` : ''}` },
+              { label: 'Tür', render: r => movBadge[r.movement_type] || statusBadge(r.movement_type) },
               { label: 'Miktar', render: r => `<b>${Number(r.quantity).toLocaleString('tr-TR')} ${esc(stockMap[Number(r.stock_item_id)]?.unit || '')}</b>` },
-              { label: 'Açıklama', key: 'notes' },
+              { label: 'Tedarikçi / Açıklama', render: r => `${r.supplier_name ? `<b>${esc(r.supplier_name)}</b> · ` : ''}${esc(r.notes || '—')}` },
             ],
             rows: movements
           });
@@ -560,54 +776,72 @@ window.CinarModules = (() => {
       const debts = state.debts || [];
       const todayIso = new Date().toISOString().slice(0, 10);
       const budgetEntries = Object.entries(budgets);
-      if (budgetEntries.length || debts.length) {
-        customTop.classList.remove('hidden');
-        const budgetSection = budgetEntries.length ? `
-          <div class="panel" style="margin-bottom:14px">
-            <div class="panel-head"><div><span class="section-kicker">İŞLETME BÜTÇESİ</span><h3>Aylık Gider Limitleri</h3></div></div>
-            <div class="kv-grid" style="margin-top:10px">${budgetEntries.map(([cat, lim]) => {
-              const spent = rows.filter(t => t.tx_type === 'Gider' && t.category === cat).reduce((a, b) => a + Number(b.amount || 0), 0);
-              return `<div class="kv-item"><strong>${esc(cat)}</strong><small>${money(spent)} / ${money(lim)} ${spent > lim ? '<span class="badge badge-red">Aşıldı</span>' : '<span class="badge badge-green">Kontrol Altında</span>'}</small></div>`;
-            }).join('')}</div>
-          </div>` : '';
-        const debtSection = debts.length ? `
-          <div class="panel">
-            <div class="panel-head"><div><span class="section-kicker">CARİ TAKİP</span><h3>Borç ve Alacaklar (${debts.length})</h3><p>Tahsilat veya ödeme işlendiğinde otomatik finans kaydı oluşur.</p></div></div>
-            <div class="debt-cards-grid">${debts.map(d => {
-              const tot = Math.max(0.01, Number(d.amount || 0));
-              const paid = Math.min(tot, Number(d.paid_amount || 0));
-              const rem = Math.max(0, tot - paid);
-              const pct = Math.min(100, Math.round((paid / tot) * 100));
-              const isOverdue = d.status !== 'kapandi' && d.due_date && d.due_date < todayIso;
-              return `
-                <div class="debt-card ${isOverdue ? 'is-overdue' : ''}">
-                  <div class="debt-head">
-                    <strong>${esc(d.party_name)}</strong>
-                    <span class="badge ${d.record_type === 'alacak' ? 'badge-green' : 'badge-red'}">${d.record_type === 'alacak' ? 'Alacak' : 'Borç'}</span>
-                  </div>
-                  <div style="font-size:12px">Toplam: <b>${money(tot)}</b> · Kalan: <b>${money(rem)}</b></div>
-                  <div class="vsc-track"><i style="width:${pct}%;background:${d.record_type === 'alacak' ? '#265940' : '#e85f1c'}"></i></div>
-                  <small style="color:${isOverdue ? '#dc2626' : 'var(--muted)'}">${d.due_date ? 'Vade: ' + esc(d.due_date) + (isOverdue ? ' (Gecikmiş)' : '') : 'Vadesiz'} · ${esc(d.status)}</small>
-                  <div class="row-actions">
-                    ${rem > 0 ? `<button type="button" class="btn-xs" onclick="window._cinarPayDebt(${d.id})">${d.record_type === 'alacak' ? 'Tahsil Et' : 'Öde'}</button>` : '<span class="badge badge-green">Kapandı</span>'}
-                    <button type="button" class="btn-xs danger" onclick="window._cinarDelete('debts',${d.id})">Sil</button>
-                  </div>
-                </div>`;
-            }).join('')}</div>
-          </div>` : '';
-        customTop.innerHTML = budgetSection + debtSection;
-      }
+      const budgetSection = budgetEntries.length ? `
+        <div class="panel" style="margin-bottom:14px">
+          <div class="panel-head"><div><span class="section-kicker">İŞLETME BÜTÇESİ</span><h3>Aylık Gider Limitleri</h3></div></div>
+          <div class="kv-grid" style="margin-top:10px">${budgetEntries.map(([cat, lim]) => {
+            const spent = rows.filter(t => t.tx_type === 'Gider' && t.category === cat).reduce((a, b) => a + Number(b.amount || 0), 0);
+            return `<div class="kv-item"><strong>${esc(cat)}</strong><small>${money(spent)} / ${money(lim)} ${spent > lim ? '<span class="badge badge-red">Aşıldı</span>' : '<span class="badge badge-green">Kontrol Altında</span>'}</small></div>`;
+          }).join('')}</div>
+        </div>` : '';
+      const debtSection = debts.length ? `
+        <div class="panel" style="margin-bottom:14px">
+          <div class="panel-head"><div><span class="section-kicker">CARİ TAKİP</span><h3>Borç ve Alacaklar (${debts.length})</h3><p>Tahsilat veya ödeme işlendiğinde otomatik finans kaydı oluşur.</p></div></div>
+          <div class="debt-cards-grid">${debts.map(d => {
+            const tot = Math.max(0.01, Number(d.amount || 0));
+            const paid = Math.min(tot, Number(d.paid_amount || 0));
+            const rem = Math.max(0, tot - paid);
+            const pct = Math.min(100, Math.round((paid / tot) * 100));
+            const isOverdue = d.status !== 'kapandi' && d.due_date && d.due_date < todayIso;
+            return `
+              <div class="debt-card ${isOverdue ? 'is-overdue' : ''}">
+                <div class="debt-head">
+                  <strong>${esc(d.party_name)}</strong>
+                  <span class="badge ${d.record_type === 'alacak' ? 'badge-green' : 'badge-red'}">${d.record_type === 'alacak' ? 'Alacak' : 'Borç'}</span>
+                </div>
+                <div style="font-size:12px">Toplam: <b>${money(tot)}</b> · Kalan: <b>${money(rem)}</b></div>
+                <div class="vsc-track"><i style="width:${pct}%;background:${d.record_type === 'alacak' ? '#265940' : '#e85f1c'}"></i></div>
+                <small style="color:${isOverdue ? '#dc2626' : 'var(--muted)'}">${d.due_date ? 'Vade: ' + esc(d.due_date) + (isOverdue ? ' (Gecikmiş)' : '') : 'Vadesiz'} · ${esc(d.status)}</small>
+                <div class="row-actions">
+                  ${rem > 0 ? `<button type="button" class="btn-xs" onclick="window._cinarPayDebt(${d.id})">${d.record_type === 'alacak' ? 'Tahsil Et' : 'Öde'}</button>` : '<span class="badge badge-green">Kapandı</span>'}
+                  <button type="button" class="btn-xs danger" onclick="window._cinarDelete('debts',${d.id})">Sil</button>
+                </div>
+              </div>`;
+          }).join('')}</div>
+        </div>` : '';
+      const byModule = {};
+      rows.forEach(t => {
+        const mod = t.related_type === 'animal' ? 'Hayvancılık'
+          : t.related_type === 'field' ? 'Bitkisel Üretim'
+          : t.related_type === 'equipment' ? 'Ekipman & Yakıt'
+          : t.related_type === 'order' ? 'Sipariş & Satış'
+          : 'Genel İşletme';
+        if (!byModule[mod]) byModule[mod] = { inc: 0, exp: 0 };
+        if (t.tx_type === 'Gelir') byModule[mod].inc += Number(t.amount || 0);
+        else byModule[mod].exp += Number(t.amount || 0);
+      });
+      const modProfitSection = `
+        <div class="panel" style="margin-bottom:14px">
+          <div class="panel-head"><div><span class="section-kicker">ALAN BAZLI KÂRLILIK</span><h3>Hayvan / Tarla / Ekipman / Sipariş Kâr-Zarar Özeti</h3></div></div>
+          <div class="kv-grid" style="margin-top:10px">${Object.entries(byModule).map(([mName, v]) => {
+            const net = v.inc - v.exp;
+            return `<div class="kv-item"><strong>${esc(mName)}</strong><small>Gelir: ${money(v.inc)} · Gider: ${money(v.exp)} · Net: <b style="color:${net >= 0 ? '#1b6b3a' : '#c94b12'}">${money(net)}</b></small></div>`;
+          }).join('')}</div>
+        </div>`;
+
+      customTop.classList.remove('hidden');
+      customTop.innerHTML = modProfitSection + budgetSection + debtSection;
 
       document.getElementById('recordCount').textContent = `${rows.length} finansal işlem`;
       document.getElementById('moduleContent').innerHTML = renderTable({
         caption: 'Finansal işlemler',
         columns: [
-          { label: 'Tür', render: r => r.tx_type === 'Gelir' ? '<span class="badge badge-green">Gelir</span>' : '<span class="badge badge-orange">Gider</span>' },
+          { label: 'Tür', render: r => `${r.tx_type === 'Gelir' ? '<span class="badge badge-green">Gelir</span>' : '<span class="badge badge-orange">Gider</span>'}${Number(r.is_reversal) ? ' <span class="badge badge-gray">Düzeltme Fişi</span>' : ''}` },
           { label: 'Kategori', render: r => `<strong>${esc(r.category)}</strong>` },
           { label: 'Tutar', render: r => `<strong>${money(r.amount)}</strong>` },
           { label: 'Tarih', key: 'tx_date' },
           { label: 'Ödeme / Açıklama', render: r => `${esc(r.payment_method || 'Nakit')} · ${esc(r.description || '—')}${r.document_path ? ` <a href="${esc(r.document_path)}" target="_blank" class="text-link">[Fiş]</a>` : ''}` },
-          { label: 'İşlem', render: r => `<button type="button" class="btn-xs danger" onclick="window._cinarDelete('finance',${r.id})">Sil</button>` }
+          { label: 'İşlem', render: r => `<div class="row-actions">${!Number(r.is_reversal) ? `<button type="button" class="btn-xs" onclick="window._cinarReverseFinance(${r.id})">Düzeltme Fişi</button>` : ''}<button type="button" class="btn-xs danger" onclick="window._cinarDelete('finance',${r.id})">Sil</button></div>` }
         ],
         rows
       });
@@ -618,18 +852,23 @@ window.CinarModules = (() => {
     else if (page === 'equipment') {
       const rows = state.equipment || [];
       const maint = state.equipment_maintenance || [];
+      const logs = state.equipment_logs || [];
       const eqMap = Object.fromEntries(rows.map(e => [Number(e.id), e.name]));
       const fieldMap = Object.fromEntries((state.fields || []).map(f => [Number(f.id), f.name]));
       const totalMaint = maint.reduce((a, b) => a + Number(b.cost || 0), 0);
+      const totalFuel = logs.reduce((a, b) => a + Number(b.fuel_liters || 0), 0);
       summaryEl.classList.remove('hidden');
       summaryEl.innerHTML = `
         <article class="stat-card"><div class="stat-top"><span>Toplam Ekipman</span></div><strong>${rows.length}</strong></article>
-        <article class="stat-card"><div class="stat-top"><span>Bakım Kaydı</span></div><strong>${maint.length}</strong></article>
-        <article class="stat-card"><div class="stat-top"><span>Toplam Bakım Maliyeti</span></div><strong>${money(totalMaint)}</strong></article>
+        <article class="stat-card"><div class="stat-top"><span>Bakım Kaydı / Maliyet</span></div><strong>${maint.length} · ${money(totalMaint)}</strong></article>
+        <article class="stat-card"><div class="stat-top"><span>Toplam Yakıt</span></div><strong>${totalFuel.toLocaleString('tr-TR')} L</strong></article>
       `;
 
       let eqTab = window._cinarEqTab || 'list';
-      filterBar.innerHTML = `<button type="button" class="btn-outline" id="eqTabToggle">${eqTab === 'list' ? `Bakım Geçmişi (${maint.length})` : 'Ekipman Listesi'}</button>`;
+      filterBar.innerHTML = `
+        <button type="button" class="btn-outline" id="eqTabList">Ekipmanlar (${rows.length})</button>
+        <button type="button" class="btn-outline" id="eqTabMaint">Bakım Geçmişi (${maint.length})</button>
+        <button type="button" class="btn-outline" id="eqTabLogs">Çalışma &amp; Yakıt (${logs.length})</button>`;
       const renderEqView = () => {
         const box = document.getElementById('moduleContent');
         if (eqTab === 'list') {
@@ -637,12 +876,13 @@ window.CinarModules = (() => {
           box.innerHTML = renderTable({
             caption: 'Araç ve ekipmanlar',
             columns: [
-              { label: 'Ekipman Adı', render: r => `<div style="display:flex;align-items:center;gap:8px">${r.photo_url ? `<img src="${esc(r.photo_url)}" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:6px">` : ''}<div><strong>${esc(r.name)}</strong><br><small>${esc(r.brand_model || '')}</small></div></div>` },
+              { label: 'Ekipman Adı', render: r => `<div style="display:flex;align-items:center;gap:8px">${r.photo_url ? `<img src="${esc(r.photo_url)}" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:6px">` : ''}<div><strong>${esc(r.name)}</strong><br><small>${esc(r.brand_model || '')}${r.plate_or_serial ? ' · ' + esc(r.plate_or_serial) : ''}</small></div></div>` },
               { label: 'Tarla / Konum', render: r => esc(fieldMap[Number(r.assigned_field_id)] || 'Genel') },
-              { label: 'Alış Fiyatı', render: r => r.purchase_price ? `${money(r.purchase_price)}<br><small>${esc(r.purchase_date || '')}</small>` : '—' },
+              { label: 'Çalışma Saati & Yakıt', render: r => `<b>${Number(r.working_hours || 0)} sa</b><br><small>${esc(r.fuel_type || 'Dizel')}</small>` },
               { label: 'Sonraki Bakım', render: r => esc(r.next_maintenance_date || '—') },
               { label: 'Durum', render: r => statusBadge(r.status) },
               { label: 'İşlem', render: r => `<div class="row-actions">
+                <button type="button" class="btn-xs" onclick="window._cinarEquipmentLog(${r.id})">+ Saat/Yakıt</button>
                 <button type="button" class="btn-xs" onclick="window._cinarEquipMaint(${r.id})">+ Bakım</button>
                 <button type="button" class="btn-xs" onclick="window._cinarEditEquipment(${r.id})">Düzenle</button>
                 <button type="button" class="btn-xs danger" onclick="window._cinarDelete('equipment',${r.id})">Sil</button>
@@ -650,7 +890,7 @@ window.CinarModules = (() => {
             ],
             rows
           });
-        } else {
+        } else if (eqTab === 'history') {
           document.getElementById('recordCount').textContent = `${maint.length} bakım kaydı`;
           box.innerHTML = renderTable({
             caption: 'Bakım geçmişi',
@@ -663,16 +903,26 @@ window.CinarModules = (() => {
             ],
             rows: maint
           });
+        } else {
+          document.getElementById('recordCount').textContent = `${logs.length} saat/yakıt kaydı`;
+          box.innerHTML = renderTable({
+            caption: 'Çalışma saati ve yakıt kayıtları',
+            columns: [
+              { label: 'Tarih', key: 'log_date' },
+              { label: 'Ekipman', render: r => `<strong>${esc(eqMap[Number(r.equipment_id)] || '#' + r.equipment_id)}</strong>` },
+              { label: 'Çalışma / Toplam Saat', render: r => `+${r.hours_added} sa (Toplam: ${r.total_hours} sa)` },
+              { label: 'Yakıt / Maliyet', render: r => `${r.fuel_liters} L · ${money(r.fuel_cost)}` },
+              { label: 'Operatör / Not', render: r => esc([r.operator_name, r.notes].filter(Boolean).join(' · ') || '—') },
+            ],
+            rows: logs
+          });
         }
         window.CinarIcons.refresh();
       };
       renderEqView();
-      document.getElementById('eqTabToggle').onclick = () => {
-        eqTab = eqTab === 'list' ? 'history' : 'list';
-        window._cinarEqTab = eqTab;
-        document.getElementById('eqTabToggle').textContent = eqTab === 'list' ? `Bakım Geçmişi (${maint.length})` : 'Ekipman Listesi';
-        renderEqView();
-      };
+      document.getElementById('eqTabList').onclick = () => { eqTab = 'list'; window._cinarEqTab = eqTab; renderEqView(); };
+      document.getElementById('eqTabMaint').onclick = () => { eqTab = 'history'; window._cinarEqTab = eqTab; renderEqView(); };
+      document.getElementById('eqTabLogs').onclick = () => { eqTab = 'logs'; window._cinarEqTab = eqTab; renderEqView(); };
       addBtn.onclick = () => openEquipmentModal(state, reload);
     }
 
@@ -762,13 +1012,16 @@ window.CinarModules = (() => {
       addBtn.onclick = () => openOrderModal(state, reload);
     }
 
-    // 13. TAKVİM
+    // 13. TAKVİM (Görev, Aşı, Bakım, Ekim, Hasat ve Siparişler bağlı)
     else if (page === 'calendar') {
       const events = [
         ...(state.calendar_events || []).map(e => ({ id: e.id, title: e.title, date: e.event_date, type: e.event_type, status: e.status })),
         ...(state.tasks || []).map(t => ({ title: `Görev: ${t.title}`, date: t.due_date, type: 'görev', status: t.status })),
-        ...(state.health_records || []).filter(h => h.next_check_date).map(h => ({ title: `Kontrol: ${h.title}`, date: h.next_check_date, type: 'sağlık', status: 'Planlı' })),
+        ...(state.health_records || []).filter(h => h.next_check_date).map(h => ({ title: `Aşı/Kontrol: ${h.title}`, date: h.next_check_date, type: 'sağlık', status: 'Planlı' })),
+        ...(state.equipment || []).filter(eq => eq.next_maintenance_date).map(eq => ({ title: `Bakım: ${eq.name}`, date: eq.next_maintenance_date, type: 'bakim', status: eq.status })),
+        ...(state.crops || []).filter(c => c.sowing_date).map(c => ({ title: `Ekim: ${c.crop_name}`, date: c.sowing_date, type: 'ekim', status: c.status })),
         ...(state.crops || []).filter(c => c.expected_harvest_date).map(c => ({ title: `Tahmini Hasat: ${c.crop_name}`, date: c.expected_harvest_date, type: 'hasat', status: c.status })),
+        ...(state.orders || []).filter(o => o.delivery_date || o.order_date).map(o => ({ title: `Sipariş (${o.customer_name}): ${o.item_summary}`, date: o.delivery_date || o.order_date, type: 'siparis', status: o.status })),
       ].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
 
       const now = new Date();
@@ -837,7 +1090,60 @@ window.CinarModules = (() => {
       addBtn.onclick = () => openCalendarModal(reload);
     }
 
-    // 14. AI ASİSTANI
+    // 14. IoT SENSÖRLER & TELEMETRİ
+    else if (page === 'iot') {
+      const devices = state.iot_devices || [];
+      const readings = state.iot_readings || [];
+      const devMap = Object.fromEntries(devices.map(d => [Number(d.id), d]));
+      summaryEl.classList.remove('hidden');
+      summaryEl.innerHTML = `
+        <article class="stat-card"><div class="stat-top"><span>Kayıtlı Cihaz</span></div><strong>${devices.length}</strong></article>
+        <article class="stat-card"><div class="stat-top"><span>Toplam Ölçüm</span></div><strong>${readings.length}</strong></article>
+        <article class="stat-card"><div class="stat-top"><span>Gerçek Donanım Ölçümü</span></div><strong>${readings.filter(r => !Number(r.is_demo)).length}</strong></article>
+        <article class="stat-card"><div class="stat-top"><span>DEMO Simülasyon</span></div><strong>${readings.filter(r => Number(r.is_demo)).length}</strong></article>
+      `;
+
+      customTop.classList.remove('hidden');
+      customTop.innerHTML = `
+        <div class="panel">
+          <div class="panel-head">
+            <div><span class="section-kicker">RASPBERRY PI · ESP32 · ARDUINO</span><h3>Bağlı Sensör Cihazları (${devices.length})</h3><p>Cihazlar HTTPS <code>api/index.php?route=iot/ingest</code> ucuna Bearer token ile veri gönderir. Gerçek donanım yokken yapılan testler açıkça <b>DEMO</b> olarak işaretlenir.</p></div>
+          </div>
+          <div class="kv-grid" style="margin-top:12px">
+            ${devices.length ? devices.map(d => `
+              <div class="kv-item">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+                  <strong>${esc(d.name)} (${esc(d.device_type)})</strong>
+                  ${Number(d.is_demo) ? '<span class="iot-demo-badge">DEMO MOD</span>' : '<span class="iot-live-badge">CANLI CİHAZ</span>'}
+                </div>
+                <small>Konum: ${esc(d.location_label || 'Belirtilmedi')} · Token: <code>${esc(d.token_prefix || '—')}</code></small>
+                <small>Son görülme: ${esc(d.last_seen_at || 'Henüz veri gelmedi')}</small>
+                <div class="row-actions" style="margin-top:8px">
+                  <button type="button" class="btn-xs" onclick="window._cinarIotDemo(${d.id})">DEMO Ölçüm Testi</button>
+                  <button type="button" class="btn-xs danger" onclick="window._cinarDelete('iot/devices',${d.id})">Sil</button>
+                </div>
+              </div>
+            `).join('') : '<small style="color:var(--muted)">Henüz IoT cihazı eklenmedi. Sağ üstteki "+ Yeni IoT Cihazı" ile Raspberry Pi / ESP32 / Arduino token\'ı oluşturabilirsiniz.</small>'}
+          </div>
+        </div>`;
+
+      document.getElementById('recordCount').textContent = `${readings.length} sensör ölçümü`;
+      document.getElementById('moduleContent').innerHTML = renderTable({
+        caption: 'IoT sensör ölçümleri',
+        columns: [
+          { label: 'Kaynak', render: r => Number(r.is_demo) ? '<span class="iot-demo-badge">DEMO SİMÜLASYON</span>' : '<span class="iot-live-badge">GERÇEK CİHAZ</span>' },
+          { label: 'Cihaz', render: r => `<strong>${esc(devMap[Number(r.device_id)]?.name || '#' + r.device_id)}</strong>` },
+          { label: 'Zaman', key: 'recorded_at' },
+          { label: 'Sıcaklık / Nem', render: r => `${r.temperature ?? '—'} °C · %${r.humidity ?? '—'}` },
+          { label: 'Toprak Nemi', render: r => r.soil_moisture !== null && r.soil_moisture !== undefined ? `%${r.soil_moisture}` : '—' },
+          { label: 'Su Seviyesi', render: r => r.water_level !== null && r.water_level !== undefined ? `%${r.water_level}` : '—' },
+        ],
+        rows: readings
+      });
+      addBtn.onclick = () => openIotDeviceModal(state, reload);
+    }
+
+    // 15. AI ASİSTANI
     else if (page === 'ai') {
       tablePanel.classList.add('hidden');
       customTop.classList.remove('hidden');
@@ -846,11 +1152,11 @@ window.CinarModules = (() => {
         <div class="ai-layout">
           <div class="panel">
             <div class="panel-head">
-              <div><span class="section-kicker">YAPAY ZEKA SOHBET &amp; KOMUT</span><h3>${esc(state.settings?.brand_name || 'Güven Kasap')} AI Asistanı</h3><p>${aiCfg.has_api_key ? `Bağlı Model: ${esc(aiCfg.model)}` : 'API anahtarı ayarlanmamış — Ayarlar bölümünden ekleyebilirsiniz.'}</p></div>
+              <div><span class="section-kicker">YAPAY ZEKA SOHBET &amp; KOMUT</span><h3>${esc(state.settings?.brand_name || 'OVA')} AI Asistanı</h3><p>${aiCfg.has_api_key ? `Bağlı Model: ${esc(aiCfg.model)}` : 'API anahtarı ayarlanmamış — diğer tüm modüller sorunsuz çalışır; AI için Ayarlar bölümünden anahtar ekleyebilirsiniz.'}</p></div>
               <button type="button" class="btn-outline" id="voiceCmdBtn"><i data-lucide="mic"></i> Sesli Komut</button>
             </div>
             <div id="aiChatBox" class="ai-chat-box">
-              <div class="ai-msg bot">Merhaba! Çiftlik verilerinize göre soru sorabilir veya "Kara isimli ineği Ağıl 1'e taşı" gibi işlem taslakları oluşturabilirsiniz. Tüm işlemler onayınız olmadan uygulanmaz.</div>
+              <div class="ai-msg bot">Merhaba! İzinli işletme kayıtlarınızdan maliyet, stok ve görev özetleri üretebilir, kaynak kayıtları gösterebilirim. İşletme kayıtları onayınız olmadan değiştirilmez ve fiziksel cihazlar otomatik çalıştırılmaz.</div>
             </div>
             <div id="aiDraftArea"></div>
             <form id="aiChatForm" class="ai-input-row">
@@ -1033,9 +1339,9 @@ window.CinarModules = (() => {
           <div class="panel">
             <div class="panel-head"><div><span class="section-kicker">MARKA, YAPAY ZEKA &amp; SERVİS AYARLARI</span><h3>Platform Adı, Logo ve API Yapılandırması</h3><p>Platform adı, alt başlık ve logo buradan değiştirilebilir. API anahtarınız yalnızca sunucuda saklanır.</p></div></div>
             <form id="settingsForm" style="margin-top:14px">
-              ${renderField({ name: 'brand_name', label: 'Platform / İşletme Adı', value: s.brand_name || 'Güven Kasap', required: true })}
-              ${renderField({ name: 'brand_subtitle', label: 'Alt Başlık', value: s.brand_subtitle || 'Akıllı Çiftlik Platformu' })}
-              ${renderField({ name: 'brand_logo', label: 'Logo Dosya Yolu / URL', value: s.brand_logo || '', placeholder: 'uploads/images/logo.png' })}
+              ${renderField({ name: 'brand_name', label: 'Platform / İşletme Adı', value: s.brand_name || 'OVA', required: true })}
+              ${renderField({ name: 'brand_subtitle', label: 'Alt Başlık', value: s.brand_subtitle || 'Akıllı Çiftlik 3.0' })}
+              ${renderField({ name: 'brand_logo', label: 'Logo Dosya Yolu / URL', value: s.brand_logo || 'assets/ova.svg', placeholder: 'assets/ova.svg' })}
               <hr style="border:0;border-top:1px solid var(--border);margin:14px 0">
               ${renderField({ name: 'ai_provider', label: 'AI Sağlayıcısı', type: 'select', value: ai.provider || 'openai', options: [{ value: 'openai', label: 'OpenAI Uyumlu' }, { value: 'gemini', label: 'Google Gemini (OpenAI Uyumlu)' }, { value: 'custom', label: 'Özel Endpoint' }] })}
               ${renderField({ name: 'ai_api_url', label: 'AI API URL', value: ai.api_url || '', placeholder: 'https://api.openai.com/v1/chat/completions' })}
@@ -1048,6 +1354,7 @@ window.CinarModules = (() => {
             </form>
           </div>
           <div class="panel">
+            <div id="backupControls">
             <div class="panel-head"><div><span class="section-kicker">VERİ GÜVENLİĞİ</span><h3>Yedekleme ve Geri Yükleme</h3><p>Sunucu yedeği oluşturun, indirin veya geri yükleyin.</p></div></div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin:14px 0">
               <button type="button" class="btn-primary" id="createBackupBtn">Sunucu Yedeği Oluştur</button>
@@ -1059,10 +1366,11 @@ window.CinarModules = (() => {
             </div>
             <div id="backupListBox" style="margin-top:12px;font-size:12px"></div>
             <hr style="border:0;border-top:1px solid var(--border);margin:16px 0">
+            </div>
             <div class="panel-head"><div><span class="section-kicker">HESAP GÜVENLİĞİ</span><h3>Parola Değiştir</h3></div></div>
             <form id="changePasswordForm" style="margin-top:10px">
               ${renderField({ name: 'current_password', label: 'Mevcut Parola', type: 'password', required: true })}
-              ${renderField({ name: 'new_password', label: 'Yeni Parola (en az 6 karakter)', type: 'password', required: true })}
+              ${renderField({ name: 'new_password', label: 'Yeni Parola (en az 8 karakter)', type: 'password', required: true })}
               <button type="submit" class="btn-outline">Parolayı Güncelle</button>
             </form>
           </div>
@@ -1083,14 +1391,18 @@ window.CinarModules = (() => {
       document.getElementById('settingsForm').onsubmit = async (e) => {
         e.preventDefault();
         const body = Object.fromEntries(new FormData(e.target).entries());
-        await api.request('settings', { method: 'POST', bodyObj: body });
-        toast('Ayarlar sunucuya güvenli şekilde kaydedildi.');
-        reload();
+        try {
+          await api.request('settings', { method: 'POST', bodyObj: body });
+          toast('Ayarlar kaydedildi.');
+          reload();
+        } catch (err) { toast(err.message); }
       };
       document.getElementById('createBackupBtn').onclick = async () => {
-        const res = await api.request('backups/create', { method: 'POST' });
-        toast(`Yedek oluşturuldu: ${res.backup?.filename}`);
-        loadBackups();
+        try {
+          const res = await api.request('backups/create', { method: 'POST' });
+          toast(`Yedek oluşturuldu: ${res.backup?.filename}`);
+          loadBackups();
+        } catch (err) { toast(err.message); }
       };
       document.getElementById('restoreFileInput').onchange = async (e) => {
         const file = e.target.files[0];
@@ -1128,10 +1440,18 @@ window.CinarModules = (() => {
         };
       }
       const addUserBtn = document.getElementById('addUserBtn');
-      if (addUserBtn) addUserBtn.onclick = () => openUserModal(loadUsers);
-      loadBackups();
-      loadUsers();
-      loadAuditLogs();
+      const role = state.current_user.role;
+      if (role === 'admin') {
+        addUserBtn.onclick = () => openUserModal(state, () => loadUsers(state));
+        loadBackups();
+        loadUsers(state);
+      } else {
+        addUserBtn.closest('.panel').remove();
+        document.getElementById('backupControls').remove();
+        document.getElementById('settingsForm').closest('.panel').remove();
+      }
+      if (['admin', 'manager'].includes(role)) loadAuditLogs();
+      else document.getElementById('auditLogsBox').closest('.panel').remove();
     }
 
     // 18. REHBER
@@ -1140,7 +1460,7 @@ window.CinarModules = (() => {
       customTop.classList.remove('hidden');
       customTop.innerHTML = `
         <div class="panel guide-list">
-          <h3>${esc(state.settings?.brand_name || 'Güven Kasap')} Akıllı Çiftlik Platformu Rehberi</h3>
+          <h3>${esc(state.settings?.brand_name || 'OVA')} Akıllı Çiftlik Platformu Rehberi</h3>
           <p><b>1. Çoklu İşletme:</b> Sol üstteki işletme seçiciden farklı çiftlikler arasında geçiş yapabilirsiniz. Her işletmenin verileri izoledir.</p>
           <p><b>2. Arazi ve Harita:</b> Arazi &amp; Harita bölümünde uydu veya standart görünümde tarla sınırı çizebilir, otomatik dekar/hektar hesabı ve GeoJSON dışa aktarımı yapabilirsiniz.</p>
           <p><b>3. Hayvan Yönetimi:</b> Hayvan fotoğrafı yükleyebilir, AI ile isim önerebilir, 9 sekmeli detay panelinden soy ağacı ve sağlık geçmişini takip edebilirsiniz.</p>
@@ -1201,53 +1521,58 @@ window.CinarModules = (() => {
       fieldsHtml: `<div class="form-grid-2">
         ${renderField({ name: 'name', label: 'Arazi Adı', value: prefill?.name || '', required: true })}
         ${renderField({ name: 'field_type', label: 'Arazi Türü', type: 'select', value: prefill?.field_type || 'tarla', options: [{ value: 'tarla', label: 'Tarla' }, { value: 'mera', label: 'Mera' }, { value: 'bahce', label: 'Bahçe' }, { value: 'arsa', label: 'Arsa' }, { value: 'su_kaynagi', label: 'Su Kaynağı' }] })}
-        ${renderField({ name: 'area_dekar', label: 'Alan (Dekar)', type: 'number', value: prefill?.area_dekar ?? '', required: true })}
+        ${renderField({ name: 'area_dekar', label: 'Ölçülen / Harita Alanı (Dekar)', type: 'number', value: prefill?.area_dekar ?? '', required: true })}
+        ${renderField({ name: 'deed_area_dekar', label: 'Tapu Alanı (Dekar · Opsiyonel)', type: 'number', value: prefill?.deed_area_dekar ?? '' })}
         ${renderField({ name: 'soil_type', label: 'Toprak Türü', value: prefill?.soil_type || '', placeholder: 'Örn: Tınlı, Killi' })}
+        ${renderField({ name: 'irrigation_type', label: 'Sulama Yöntemi', type: 'select', value: prefill?.irrigation_type || '', options: [{ value: '', label: 'Belirtilmedi' }, 'Damla Sulama', 'Yağmurlama', 'Salma / Karık', 'Kuru Tarım'] })}
         ${renderField({ name: 'city', label: 'İl', value: prefill?.city || '' })}
         ${renderField({ name: 'district', label: 'İlçe', value: prefill?.district || '' })}
-        ${renderField({name:'neighborhood',label:'Mahalle / Köy',value:prefill?.neighborhood || '',full:true})}
+        ${renderField({ name: 'neighborhood', label: 'Mahalle / Köy', value: prefill?.neighborhood || '', full: true })}
         <section style="grid-column:1/-1;border:1px solid var(--border);border-radius:14px;padding:14px;background:var(--surface-2)">
           <label style="display:flex;gap:9px;align-items:center;font-weight:700;cursor:pointer">
-            <input id="parcelMode" data-edit="${isEdit && prefill?.parcel_no ? 1 : 0}" type="checkbox" style="width:18px;height:18px;accent-color:#176349" ${prefill?.parcelMode || prefill?.parcel_no ? 'checked':''}>
+            <input id="parcelMode" data-edit="${isEdit && prefill?.parcel_no ? 1 : 0}" type="checkbox" style="width:18px;height:18px;accent-color:#176349" ${prefill?.parcelMode || prefill?.parcel_no ? 'checked' : ''}>
             Ada / parsel ile kaydet
           </label>
           <div id="parcelGroup" hidden>
             <div class="form-grid-2" style="margin-top:14px">
-              ${renderField({name:'block_no',label:'Ada no',value:prefill?.block_no ?? '',placeholder:'Örn. 125'})}
-              ${renderField({name:'parcel_no',label:'Parsel no',value:prefill?.parcel_no ?? '',placeholder:'Örn. 8'})}
+              ${renderField({ name: 'block_no', label: 'Ada no', value: prefill?.block_no ?? '', placeholder: 'Örn. 125' })}
+              ${renderField({ name: 'parcel_no', label: 'Parsel no', value: prefill?.parcel_no ?? '', placeholder: 'Örn. 8' })}
             </div>
-            <p style="font-size:13px;line-height:1.5">Kastamonu için İl Özel İdaresinden otomatik sorgu yapılır. Diğer illerde yüklediğiniz arşiv taranır. Adasız parseller için 0 girin.</p>
-            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+            <p style="font-size:12px;line-height:1.5">Kastamonu için İl Özel İdaresi açık katmanlarından otomatik sorgu yapılır. İzmir/Aliağa ve diğer illerde kalıcı işletme GeoJSON arşivi taranır; gerçek sınır yoksa sahte poligon üretilmez.</p>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
               <button type="button" class="btn-primary" id="findBoundary">Sınırı bul</button>
+              <button type="button" class="btn-outline" id="centerLocationBtn">Bölgeye Odakla</button>
               <a href="https://parselsorgu.tkgm.gov.tr/" target="_blank" rel="noopener noreferrer" class="text-link">TKGM Parsel Sorgu ↗</a>
             </div>
-            <p id="parcelHint" role="status" style="font-size:13px;line-height:1.5;margin:12px 0"></p>
+            <p id="parcelHint" role="status" style="font-size:12.5px;line-height:1.5;margin:12px 0"></p>
             <div id="parcelPreview" aria-label="Parsel sınırı önizlemesi" hidden style="height:235px;isolation:isolate;border-radius:12px;margin-bottom:10px"></div>
             <details>
-              <summary style="cursor:pointer;font-weight:700">GeoJSON yükle · <span id="parcelCount"></span></summary>
-              <p>Birden çok parsel otomatik olarak arşive eklenir. Arşiv yalnızca bu sekmede tutulur ve yenilendiğinde silinir.</p>
-              <label><input type="checkbox" id="asArchive" style="width:16px;height:16px"> Tek dosyayı da arşive ekle</label>
+              <summary style="cursor:pointer;font-weight:700">Kalıcı GeoJSON arşivi · <span id="parcelCount"></span></summary>
+              <p style="font-size:12px">Yüklediğiniz WGS84 Polygon/MultiPolygon dosyaları işletmeye özel olarak sunucuda kalıcı kaydedilir; sayfa yenilendiğinde kaybolmaz.</p>
+              <label style="font-size:12px"><input type="checkbox" id="asArchive" style="width:16px;height:16px"> Tek dosyayı da arşive ekle</label>
               <div class="field" style="margin:10px 0">
                 <label for="parcelBoundary">GeoJSON dosyaları (en çok 10 MB)</label>
                 <input type="file" multiple id="parcelBoundary" accept=".geojson,.json" style="max-width:100%">
               </div>
-              <small>Arşiv için her kayıtta il, ilçe, mahalle, adaNo ve parselNo olmalı. Tek sınır dosyası mevcut çizim ve alanı değiştirir.</small>
-              <button type="button" class="btn-outline" id="clearArchive">Arşivi temizle</button>
+              <small>Arşiv için her kayıtta il, ilçe, mahalle, adaNo ve parselNo olmalı. Tek sınır dosyası mevcut çizim ve alanı değiştirir.</small><br>
+              <button type="button" class="btn-outline" id="clearArchive" style="margin-top:8px">Arşivi temizle</button>
             </details>
-            ${api.demoFields ? '<p>Demo kaydı yalnızca bu sayfa yenilenene kadar tutulur.</p>' : ''}
           </div>
         </section>
         ${renderField({ name: 'latitude', label: 'Enlem', type: 'number', value: prefill?.latitude ?? '' })}
         ${renderField({ name: 'longitude', label: 'Boylam', type: 'number', value: prefill?.longitude ?? '' })}
         <input type="hidden" name="polygon_geojson" value="${esc(polyVal)}">
+        <input type="hidden" name="boundary_source" value="${esc(prefill?.boundary_source || '')}">
+        <input type="hidden" name="boundary_verified" value="${esc(prefill?.boundary_verified || 'manuel')}">
+        <input type="hidden" name="boundary_checked_at" value="${esc(prefill?.boundary_checked_at || '')}">
         ${renderField({ name: 'notes', label: 'Notlar', type: 'textarea', value: prefill?.notes || '', full: true })}
       </div>`,
       onSubmit: async (fd, form) => {
         const body = Object.fromEntries(fd.entries());
-        window.CinarParcel.prepare(body,form);
+        window.CinarParcel.prepare(body, form);
         if (isEdit) await api.request(`fields/${prefill.id}`, { method: 'PUT', bodyObj: body });
         else await api.request('fields', { method: 'POST', bodyObj: body });
-        toast(api.demoFields ? 'Arazi geçici olarak eklendi. Yenileyince silinir.' : 'Arazi kaydedildi.');
+        toast('Arazi kaydedildi.');
         reload();
       }
     });
@@ -1257,6 +1582,7 @@ window.CinarModules = (() => {
     let det = null;
     try { det = await api.request(`fields/${f.id}/detail`); } catch (_) {}
     const crops = det?.crops || (state.crops || []).filter(c => Number(c.field_id) === Number(f.id));
+    const soils = det?.soil_analyses || (state.soil_analyses || []).filter(sa => Number(sa.field_id) === Number(f.id));
     const sum = det?.summary || { total_income: 0, total_cost: 0, net: 0, total_harvest: 0, yield_per_dekar: 0 };
     const photos = typeof f.photos === 'string' ? (JSON.parse(f.photos || '[]') || []) : (f.photos || []);
     const assignedAnimals = det?.animals || [];
@@ -1267,15 +1593,20 @@ window.CinarModules = (() => {
       title: f.name,
       bodyHtml: `
         <div class="kv-grid" style="margin-bottom:14px">
-          <div class="kv-item"><small>Konum</small><strong>${esc([f.city,f.district,f.neighborhood].filter(Boolean).join(' / ')||'—')}</strong></div>
-          <div class="kv-item"><small>Ada / Parsel</small><strong>${f.parcel_no ? esc(f.block_no+'/'+f.parcel_no) : '—'}</strong></div>
-          <div class="kv-item"><small>Tür</small><strong>${esc(f.field_type)}</strong></div>
-          <div class="kv-item"><small>Büyüklük</small><strong>${f.area_dekar} da (${f.area_hectare} ha)</strong></div>
+          <div class="kv-item"><small>Konum</small><strong>${esc([f.city, f.district, f.neighborhood].filter(Boolean).join(' / ') || '—')}</strong></div>
+          <div class="kv-item"><small>Ada / Parsel</small><strong>${f.parcel_no ? esc(f.block_no + '/' + f.parcel_no) : '—'}</strong></div>
+          <div class="kv-item"><small>Ölçülen Alan / Tapu Alanı</small><strong>${f.area_dekar} da${f.deed_area_dekar ? ` / Tapu: ${f.deed_area_dekar} da` : ''}</strong></div>
+          <div class="kv-item"><small>Kaynak &amp; Doğrulama</small><strong>${esc(f.boundary_verified || 'manuel')} · ${esc(f.boundary_source || '—')}</strong><small>${esc(f.boundary_checked_at || '')}</small></div>
           <div class="kv-item"><small>Gelir / Gider</small><strong>${money(sum.total_income)} / ${money(sum.total_cost)}</strong></div>
           <div class="kv-item"><small>Verim (kg/da)</small><strong>${sum.yield_per_dekar} kg/da</strong></div>
         </div>
-        ${f.latitude && f.longitude ? `<div style="margin-bottom:14px"><button type="button" class="btn-outline" id="fieldWeatherBtn">Tarla Hava Durumu &amp; Don Uyarısı</button><div id="fieldWeatherOut" style="margin-top:8px;font-size:12px"></div></div>` : ''}
-        <h4>Üretim Kayıtları (${crops.length})</h4>
+        ${f.latitude && f.longitude ? `<div style="margin-bottom:14px"><button type="button" class="btn-outline" id="fieldWeatherBtn">Tarla Hava Durumu &amp; Sulama Göstergesi</button><div id="fieldWeatherOut" style="margin-top:8px;font-size:12px"></div></div>` : ''}
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <h4 style="margin:0">Toprak Analizleri (${soils.length})</h4>
+          <button type="button" class="btn-xs" id="addFieldSoilBtn">+ Toprak Analizi</button>
+        </div>
+        ${soils.length ? soils.map(s => `<div class="kv-item" style="margin-bottom:6px"><strong>${esc(s.analysis_date)} · pH: ${s.ph ?? '—'}</strong><small>N: ${esc(s.nitrogen || '—')} · P: ${esc(s.phosphorus || '—')} · K: ${esc(s.potassium || '—')} · Organik: ${esc(s.organic_matter || '—')}</small></div>`).join('') : '<p style="color:var(--muted);font-size:12px">Toprak analizi kaydı yok.</p>'}
+        <h4 style="margin-top:14px">Üretim &amp; Rotasyon Geçmişi (${crops.length})</h4>
         ${crops.length ? crops.map(c => `<div class="kv-item" style="margin-bottom:6px"><strong>${esc(c.crop_name)} (${esc(c.season)})</strong><small>Ekim: ${esc(c.sowing_date || '—')} · Maliyet: ${money(c.production_cost)} · Gelir: ${money(c.sales_revenue)}</small></div>`).join('') : '<p style="color:var(--muted);font-size:12px">Henüz ekim kaydı yok.</p>'}
         <h4 style="margin-top:14px">Arazideki Hayvanlar (${assignedAnimals.length}) &amp; Ekipmanlar (${assignedEq.length})</h4>
         <div style="font-size:12px;margin-bottom:10px">${assignedAnimals.map(a => `<span class="badge badge-green">${esc(a.name)}</span>`).join(' ')} ${assignedEq.map(e => `<span class="badge badge-orange">${esc(e.name)}</span>`).join(' ')}</div>
@@ -1283,6 +1614,8 @@ window.CinarModules = (() => {
         <div style="display:flex;gap:8px;flex-wrap:wrap">${photos.map(p => `<img src="${esc(p)}" alt="" style="width:96px;height:70px;object-fit:cover;border-radius:6px">`).join('') || '<small style="color:var(--muted)">Fotoğraf yok.</small>'}</div>
       `,
       onMount: (drawer) => {
+        const sBtn = drawer.querySelector('#addFieldSoilBtn');
+        if (sBtn) sBtn.onclick = () => openSoilAnalysisModal(state, window._cinarReload, f.id);
         const wBtn = drawer.querySelector('#fieldWeatherBtn');
         if (wBtn) {
           wBtn.onclick = async () => {
@@ -1291,8 +1624,9 @@ window.CinarModules = (() => {
             try {
               const w = await api.request(`weather?lat=${encodeURIComponent(f.latitude)}&lon=${encodeURIComponent(f.longitude)}`);
               if (!w.ok) { out.textContent = w.error || 'Hava durumu alınamadı.'; return; }
+              const fetched = w.fetched_at ? new Date(w.fetched_at).toLocaleString('tr-TR') : 'Şimdi';
               const alertHtml = (w.alerts || []).length ? `<div style="color:#c94b12;font-weight:600;margin-top:6px">Uyarı: ${w.alerts.map(esc).join(' | ')}</div>` : '<div style="color:#1b6b3a;margin-top:4px">Don veya aşırı hava uyarısı yok.</div>';
-              out.innerHTML = `<div class="kv-item"><strong>${w.current?.temp ?? '—'}°C</strong> · Nem: %${w.current?.humidity ?? '—'} · Rüzgar: ${w.current?.wind_speed ?? '—'} km/s${alertHtml}</div>`;
+              out.innerHTML = `<div class="kv-item"><strong>${w.current?.temp ?? '—'}°C</strong> · Nem: %${w.current?.humidity ?? '—'} · Rüzgar: ${w.current?.wind_speed ?? '—'} km/s · <small>Güncellik: ${esc(fetched)}</small>${alertHtml}<div class="advisory-disclaimer">${esc(w.advisory_note || '')}</div></div>`;
             } catch (err) {
               out.textContent = err.message || 'Hava durumu alınamadı.';
             }
@@ -1322,6 +1656,7 @@ window.CinarModules = (() => {
         ${renderField({ name: 'father_tag_id', label: 'Baba Küpe No', value: existing?.father_tag_id || '' })}
         ${renderField({ name: 'purchase_date', label: 'Satın Alma Tarihi', type: 'date', value: existing?.purchase_date || '' })}
         ${renderField({ name: 'purchase_price', label: 'Satın Alma Fiyatı (₺)', type: 'number', value: existing?.purchase_price || '' })}
+        ${existing ? '' : renderField({ name: 'initial_weight', label: 'Başlangıç Ağırlığı (kg)', type: 'number', placeholder: 'Örn: 420' })}
       </div>
       <div class="field"><label>Hayvan Fotoğrafı</label><input id="animalPhoto" type="file" accept="image/*"><div id="photoPreview" class="photo-preview ${selectedPhoto ? '' : 'hidden'}">${selectedPhoto ? `<img src="${esc(selectedPhoto)}" alt="">` : ''}</div></div>
       <div class="ai-name-row"><button type="button" class="btn-ai" id="suggestAnimalName">AI ile isim öner</button><small>Fotoğraf ve hayvan bilgilerini kullanarak sunucu AI servisi üzerinden isim önerir.</small></div>`,
@@ -1369,19 +1704,22 @@ window.CinarModules = (() => {
   async function openAnimalDetail(animalId) {
     const d = await api.request(`animals/${animalId}/detail`);
     const a = d.animal;
+    const weights = d.weights || [];
+    const milkRecs = d.milk_records || [];
     openDrawer({
       kicker: `KÜPE: ${a.tag_id}`,
       title: a.name || 'İsimsiz hayvan',
       bodyHtml: `
         <div class="tablist" focusgroup="tablist nomemory" aria-label="Hayvan detay sekmeleri">
           <button type="button" role="tab" id="tab-gen" aria-selected="true" focusgroupstart>Genel</button>
+          <button type="button" role="tab" id="tab-wei" aria-selected="false">Ağırlık (${weights.length})</button>
+          <button type="button" role="tab" id="tab-mlk" aria-selected="false">Süt (${milkRecs.length})</button>
           <button type="button" role="tab" id="tab-pho" aria-selected="false">Fotoğraflar</button>
           <button type="button" role="tab" id="tab-hea" aria-selected="false">Sağlık</button>
           <button type="button" role="tab" id="tab-bre" aria-selected="false">Üreme</button>
           <button type="button" role="tab" id="tab-ped" aria-selected="false">Soy Ağacı</button>
           <button type="button" role="tab" id="tab-mov" aria-selected="false">Hareketler</button>
           <button type="button" role="tab" id="tab-fin" aria-selected="false">Finans</button>
-          <button type="button" role="tab" id="tab-doc" aria-selected="false">Belgeler</button>
           <button type="button" role="tab" id="tab-ai" aria-selected="false">AI Analizi</button>
         </div>
         <div role="tabpanel" aria-labelledby="tab-gen" tabindex="0">
@@ -1395,11 +1733,24 @@ window.CinarModules = (() => {
             <div class="kv-item"><small>Doğum Tarihi</small><strong>${esc(a.birth_date || '—')}</strong></div>
           </div>
         </div>
+        <div role="tabpanel" aria-labelledby="tab-wei" hidden="until-found">
+          <form id="addWeightForm" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+            <input name="weigh_date" type="date" value="${new Date().toISOString().slice(0, 10)}" required style="padding:7px 9px;border:1px solid var(--border);border-radius:8px">
+            <input name="weight_kg" type="number" step="0.1" min="1" placeholder="Ağırlık (kg)" required style="padding:7px 9px;border:1px solid var(--border);border-radius:8px;width:130px">
+            <input name="notes" type="text" placeholder="Not (opsiyonel)" style="padding:7px 9px;border:1px solid var(--border);border-radius:8px;flex:1">
+            <button type="submit" class="btn-primary">+ Tartım Ekle</button>
+          </form>
+          ${weights.length ? weights.map(w => `<div class="kv-item" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center"><div><strong>${w.weight_kg} kg</strong><small>${esc(w.weigh_date)} ${w.notes ? '· ' + esc(w.notes) : ''}</small></div><button type="button" class="btn-xs danger" onclick="window._cinarDelete('animal-weights',${w.id})">Sil</button></div>`).join('') : '<p style="color:var(--muted)">Henüz ağırlık tartım kaydı yok.</p>'}
+        </div>
+        <div role="tabpanel" aria-labelledby="tab-mlk" hidden="until-found">
+          ${milkRecs.length ? milkRecs.map(mr => `<div class="kv-item" style="margin-bottom:6px"><strong>${mr.liters} L (${esc(mr.shift)})</strong><small>${esc(mr.record_date)} · Kalite: ${esc(mr.quality_grade || 'A')}</small></div>`).join('') : '<p style="color:var(--muted)">Bu hayvana bağlı süt sağım kaydı yok.</p>'}
+        </div>
         <div role="tabpanel" aria-labelledby="tab-pho" hidden="until-found">
           ${a.photo ? `<img src="${esc(a.photo)}" alt="${esc(a.name)}" style="max-width:100%;border-radius:12px">` : '<p style="color:var(--muted)">Kayıtlı fotoğraf yok.</p>'}
         </div>
         <div role="tabpanel" aria-labelledby="tab-hea" hidden="until-found">
           ${(d.health_records || []).length ? d.health_records.map(h => `<div class="kv-item" style="margin-bottom:8px"><strong>${esc(h.title)} (${esc(h.record_type)})</strong><small>${esc(h.record_date)} · ${esc(h.veterinarian || '')}</small></div>`).join('') : '<p style="color:var(--muted)">Sağlık kaydı yok.</p>'}
+          <div class="advisory-disclaimer">Not: Sağlık ve yem rasyonu bilgileri yalnızca kayıt/destek amaçlıdır; otomatik ilaç dozu veya tedavi kararı vermez.</div>
         </div>
         <div role="tabpanel" aria-labelledby="tab-bre" hidden="until-found">
           ${(d.breeding_records || []).length ? d.breeding_records.map(b => `<div class="kv-item" style="margin-bottom:8px"><strong>${esc(b.status)}</strong><small>Çiftleşme: ${esc(b.mating_date || '—')} · Tahmini Doğum: ${esc(b.expected_birth_date || '—')}</small></div>`).join('') : '<p style="color:var(--muted)">Üreme kaydı yok.</p>'}
@@ -1425,9 +1776,6 @@ window.CinarModules = (() => {
           ${a.status !== 'satildi' ? `<button type="button" class="btn-primary" id="sellAnimalBtn" style="margin-bottom:10px">Hayvan Satışı Kaydet (Finansa Aktar)</button>` : ''}
           ${(d.finance || []).length ? d.finance.map(tx => `<div class="kv-item" style="margin-bottom:6px"><strong>${esc(tx.tx_type)} · ${money(tx.amount)}</strong><small>${esc(tx.tx_date)} · ${esc(tx.description || '')}</small></div>`).join('') : '<p style="color:var(--muted);font-size:12px">İlişkili finans hareketi yok.</p>'}
         </div>
-        <div role="tabpanel" aria-labelledby="tab-doc" hidden="until-found">
-          <p style="color:var(--muted);font-size:12px">Hayvana ait pasaport ve veteriner belgeleri bu alanda saklanır.</p>
-        </div>
         <div role="tabpanel" aria-labelledby="tab-ai" hidden="until-found">
           <button type="button" class="btn-primary" id="aiSummarizeAnimalBtn">Hayvan Geçmişini AI ile Özetle</button>
           <div id="aiAnimalSummaryOut" style="margin-top:12px;font-size:12px;line-height:1.6"></div>
@@ -1435,6 +1783,15 @@ window.CinarModules = (() => {
       `,
       onMount: (drawer) => {
         initTabs(drawer);
+        const wForm = drawer.querySelector('#addWeightForm');
+        if (wForm) {
+          wForm.onsubmit = async (e) => {
+            e.preventDefault();
+            await api.request(`animals/${a.id}/weights`, { method: 'POST', bodyObj: Object.fromEntries(new FormData(wForm).entries()) });
+            toast('Ağırlık kaydı eklendi.');
+            openAnimalDetail(a.id);
+          };
+        }
         const printBtn = drawer.querySelector('#printAnimalCardBtn');
         if (printBtn) printBtn.onclick = () => window.CinarVisuals.printAnimalIdCard(a, d);
         const sellBtn = drawer.querySelector('#sellAnimalBtn');
@@ -1538,6 +1895,10 @@ window.CinarModules = (() => {
         ${renderField({ name: 'barn_type', label: 'Tür', type: 'select', value: existing?.barn_type || 'Ahır', options: ['Ahır', 'Ağıl', 'Kümes', 'Besi Barınağı'] })}
         ${renderField({ name: 'capacity', label: 'Toplam Kapasite', type: 'number', value: existing?.capacity ?? '', required: true })}
         ${existing ? '' : renderField({ name: 'occupied', label: 'Başlangıç Hayvan Sayısı', type: 'number', value: '0' })}
+        ${renderField({ name: 'ventilation_status', label: 'Havalandırma Durumu', type: 'select', value: existing?.ventilation_status || 'Normal', options: ['Normal', 'İyi / Otomatik', 'Bakım Gerekli'] })}
+        ${renderField({ name: 'hygiene_status', label: 'Temizlik Durumu', type: 'select', value: existing?.hygiene_status || 'Temiz', options: ['Temiz', 'Temizlik Planlı', 'Acil Temizlik'] })}
+        ${renderField({ name: 'last_cleaning_date', label: 'Son Temizlik Tarihi', type: 'date', value: existing?.last_cleaning_date || '' })}
+        ${renderField({ name: 'next_cleaning_date', label: 'Sonraki Temizlik Tarihi', type: 'date', value: existing?.next_cleaning_date || '' })}
         ${renderField({ name: 'address', label: 'Adres / Bölüm', value: existing?.address || '' })}
         ${renderField({ name: 'photo_url', label: 'Fotoğraf URL (Opsiyonel)', value: existing?.photo_url || '' })}
         ${renderField({ name: 'latitude', label: 'Enlem', type: 'number', value: existing?.latitude ?? '' })}
@@ -1555,6 +1916,7 @@ window.CinarModules = (() => {
   function openStockModal(state, reload, existingOrPrefill = null) {
     const isEdit = Boolean(existingOrPrefill?.id);
     const p = existingOrPrefill || {};
+    const whOpts = [{ value: '', label: 'Ana Depo / Belirsiz' }, ...(state.warehouses || []).map(w => ({ value: w.id, label: w.name }))];
     openFormDialog({
       kicker: 'STOK & KAP', title: isEdit ? 'Stok Kalemini Düzenle' : 'Yeni Yem / Süt Kabı / Stok',
       fieldsHtml: `<div class="form-grid-2">
@@ -1562,9 +1924,12 @@ window.CinarModules = (() => {
         ${renderField({ name: 'category', label: 'Kategori', type: 'select', value: p.category || 'Yem', options: ['Yem', 'Kaba Yem', 'Süt / Ürün', 'İlaç', 'Tohum', 'Gübre', 'Yakıt', 'Su'] })}
         ${renderField({ name: 'amount', label: 'Miktar', type: 'number', value: p.amount ?? '', required: true })}
         ${renderField({ name: 'unit', label: 'Birim', type: 'select', value: p.unit || 'kg', options: ['kg', 'ton', 'litre', 'adet', 'çuval', 'balya'] })}
+        ${renderField({ name: 'warehouse_id', label: 'Depo', type: 'select', value: p.warehouse_id || (isEdit ? '' : state.warehouses.at(-1)?.id || ''), options: whOpts })}
         ${renderField({ name: 'min_limit', label: 'Kritik Uyarı Seviyesi', type: 'number', value: p.min_limit ?? '100' })}
         ${renderField({ name: 'daily_consumption', label: 'Günlük Tüketim', type: 'number', value: p.daily_consumption ?? '0' })}
         ${renderField({ name: 'unit_cost', label: 'Birim Maliyet (₺)', type: 'number', value: p.unit_cost ?? '0' })}
+        ${renderField({ name: 'lot_no', label: 'Parti / Lot No', value: p.lot_no || '' })}
+        ${renderField({ name: 'supplier_name', label: 'Tedarikçi', value: p.supplier_name || '' })}
         ${renderField({ name: 'expiry_date', label: 'Son Kullanma Tarihi', type: 'date', value: p.expiry_date || '' })}
       </div>`,
       onSubmit: async (fd) => {
@@ -1577,19 +1942,30 @@ window.CinarModules = (() => {
   }
 
   function openStockMovementModal(state, reload, prefill = null) {
-    const opts = (state.stock_items || []).map(s => ({ value: s.id, label: `${s.name} (Mevcut: ${s.amount} ${s.unit})` }));
+    const byId = Object.fromEntries(state.warehouses.map(w => [w.id, w.name]));
+    const opts = (state.stock_items || []).map(s => ({ value: s.id, label: `${s.name} · ${byId[s.warehouse_id] || 'Depo atanmamış'}${s.lot_no ? ' · ' + s.lot_no : ''} (${s.amount} ${s.unit})` }));
+    const whOpts = [{ value: '', label: 'Seçiniz (Yalnızca Transfer)' }, ...(state.warehouses || []).map(w => ({ value: w.id, label: w.name }))];
     openFormDialog({
-      kicker: 'STOK HAREKETİ', title: 'Stok Giriş / Çıkış',
+      kicker: 'STOK HAREKETİ', title: 'Stok Giriş / Çıkış / Transfer / Fire',
       fieldsHtml: `<div class="form-grid-2">
         ${renderField({ name: 'stock_item_id', label: 'Stok Ürünü', type: 'select', value: prefill?.stock_item_id || '', options: opts, required: true })}
-        ${renderField({ name: 'movement_type', label: 'Hareket Türü', type: 'select', value: prefill?.movement_type || 'cikis', options: [{ value: 'cikis', label: 'Tüketim / Çıkış' }, { value: 'giris', label: 'Alım / Giriş' }] })}
-        ${renderField({ name: 'quantity', label: 'Miktar', type: 'number', required: true })}
+        ${renderField({ name: 'movement_type', label: 'Hareket Türü', type: 'select', value: prefill?.movement_type || 'cikis', options: [
+          { value: 'cikis', label: 'Tüketim / Çıkış' },
+          { value: 'giris', label: 'Alım / Giriş' },
+          { value: 'transfer', label: 'Depo Transferi' },
+          { value: 'satis', label: 'Satış' },
+          { value: 'fire', label: 'Fire / Zayiat' },
+          { value: 'duzeltme', label: 'Sayım Düzeltme (Yeni Stok)' },
+        ] })}
+        ${renderField({ name: 'quantity', label: 'Miktar (Düzeltmede yeni toplam)', type: 'number', required: true })}
         ${renderField({ name: 'movement_date', label: 'Tarih', type: 'date', value: new Date().toISOString().slice(0, 10) })}
+        ${renderField({ name: 'target_warehouse_id', label: 'Hedef Depo (Transfer)', type: 'select', options: whOpts })}
+        ${renderField({ name: 'lot_no', label: 'Parti / Lot No' })}
         ${renderField({ name: 'notes', label: 'Açıklama', full: true })}
       </div>`,
       onSubmit: async (fd) => {
-        await api.request('stock-movements', { method: 'POST', bodyObj: Object.fromEntries(fd.entries()) });
-        toast('Stok hareketi işlendi.'); reload();
+        const result = await api.request('stock-movements', { method: 'POST', bodyObj: Object.fromEntries(fd.entries()) });
+        toast(result.queued ? 'Stok hareketi bağlantı sağlandığında gönderilecek.' : 'Stok hareketi işlendi.'); reload();
       }
     });
   }
@@ -1653,6 +2029,8 @@ window.CinarModules = (() => {
         ${renderField({ name: 'purchase_price', label: 'Alış Fiyatı (₺)', type: 'number', value: existing?.purchase_price ?? '' })}
         ${renderField({ name: 'assigned_field_id', label: 'Kullanıldığı Tarla', type: 'select', value: existing?.assigned_field_id || '', options: fieldOpts })}
         ${renderField({ name: 'next_maintenance_date', label: 'Sonraki Bakım Tarihi', type: 'date', value: existing?.next_maintenance_date || '' })}
+        ${renderField({ name: 'working_hours', label: 'Çalışma Saati', type: 'number', value: existing?.working_hours ?? '0' })}
+        ${renderField({ name: 'fuel_type', label: 'Yakıt Türü', type: 'select', value: existing?.fuel_type || 'Dizel', options: ['Dizel', 'Benzin', 'Elektrik', 'Yok'] })}
         ${renderField({ name: 'status', label: 'Durum', type: 'select', value: existing?.status || 'aktif', options: ['aktif', 'bakimda', 'arizali', 'satildi'] })}
         ${renderField({ name: 'photo_url', label: 'Fotoğraf URL (Opsiyonel)', value: existing?.photo_url || '' })}
       </div>`,
@@ -1690,6 +2068,8 @@ window.CinarModules = (() => {
         ${renderField({ name: 'due_date', label: 'Tarih', type: 'date', value: existing?.due_date || initialDate || new Date().toISOString().slice(0, 10), required: true })}
         ${renderField({ name: 'employee_id', label: 'Sorumlu Çalışan', type: 'select', value: existing?.employee_id || '', options: empOpts })}
         ${renderField({ name: 'priority', label: 'Öncelik', type: 'select', value: existing?.priority || 'Normal', options: ['Normal', 'Yüksek', 'Düşük'] })}
+        ${renderField({ name: 'recurrence', label: 'Tekrar', type: 'select', value: existing?.recurrence || 'yok', options: [{ value: 'yok', label: 'Tekrar Yok' }, { value: 'gunluk', label: 'Günlük' }, { value: 'haftalik', label: 'Haftalık' }, { value: 'aylik', label: 'Aylık' }] })}
+        ${renderField({ name: 'duration_minutes', label: 'Tahmini Süre (dk)', type: 'number', value: existing?.duration_minutes ?? '' })}
         ${renderField({ name: 'related_type', label: 'Bağlı Modül', type: 'select', value: existing?.related_type || '', options: [{ value: '', label: 'Genel' }, { value: 'field', label: 'Arazi' }, { value: 'animal', label: 'Hayvan' }, { value: 'equipment', label: 'Ekipman' }] })}
         ${renderField({ name: 'related_id', label: 'İlgili Kayıt No', type: 'number', value: existing?.related_id ?? '' })}
         ${renderField({ name: 'status', label: 'Durum', type: 'select', value: existing?.status || 'Bekliyor', options: ['Bekliyor', 'Devam ediyor', 'Tamamlandı'] })}
@@ -1873,35 +2253,188 @@ window.CinarModules = (() => {
     });
   }
 
-  function openUserModal(cb) {
+  function openUserModal(state, cb) {
+    const farms = state?.farms || [];
+    const farmChecks = farms.map(f =>
+      `<label style="display:inline-flex;align-items:center;gap:6px;margin-right:10px;font-size:12px"><input type="checkbox" name="farm_access" value="${f.id}" ${Number(f.id) === Number(state?.active_farm_id) ? 'checked' : ''}> ${esc(f.name)}</label>`
+    ).join('');
     openFormDialog({
       kicker: 'KULLANICI', title: 'Yeni Kullanıcı Ekle',
       fieldsHtml: `<div class="form-grid-2">
         ${renderField({ name: 'username', label: 'Kullanıcı Adı', required: true })}
         ${renderField({ name: 'full_name', label: 'Ad Soyad', required: true })}
-        ${renderField({ name: 'role', label: 'Rol', type: 'select', options: [{ value: 'admin', label: 'Admin (Tam Yetki)' }, { value: 'manager', label: 'Yönetici' }, { value: 'worker', label: 'Personel' }, { value: 'viewer', label: 'İzleyici (Salt Okunur)' }] })}
-        ${renderField({ name: 'password', label: 'Şifre (min 6 krk)', type: 'password', required: true })}
+        ${renderField({ name: 'role', label: 'Rol', type: 'select', value: 'worker', options: [{ value: 'admin', label: 'Admin (Tam Yetki)' }, { value: 'manager', label: 'Yönetici' }, { value: 'worker', label: 'Personel' }, { value: 'viewer', label: 'İzleyici (Salt Okunur)' }] })}
+        ${renderField({ name: 'password', label: 'Şifre (en az 8 karakter)', type: 'password', required: true })}
+        <div class="field" style="grid-column:1/-1"><label>Erişebileceği İşletmeler (Admin hariç)</label><div>${farmChecks || '<small>Aktif işletme</small>'}</div></div>
       </div>`,
-      onSubmit: async (fd) => {
-        await api.request('users', { method: 'POST', bodyObj: Object.fromEntries(fd.entries()) });
+      onSubmit: async (fd, form) => {
+        const body = Object.fromEntries(fd.entries());
+        const checked = [...form.querySelectorAll('input[name="farm_access"]:checked')].map(el => Number(el.value));
+        if (body.role !== 'admin') {
+          if (!checked.length) throw new Error('En az bir işletme seçin.');
+          body.allowed_farm_ids = checked;
+        }
+        delete body.farm_access;
+        await api.request('users', { method: 'POST', bodyObj: body });
         toast('Kullanıcı oluşturuldu.'); if (cb) cb();
       }
     });
   }
 
-  async function loadUsers() {
+  function openSoilAnalysisModal(state, reload, defaultFieldId = '') {
+    const fieldOpts = (state.fields || []).map(f => ({ value: f.id, label: f.name }));
+    openFormDialog({
+      kicker: 'TOPRAK ANALİZİ', title: 'Yeni Toprak Laboratuvar Kaydı',
+      fieldsHtml: `<div class="form-grid-2">
+        ${renderField({ name: 'field_id', label: 'Arazi', type: 'select', value: defaultFieldId, options: fieldOpts, required: true })}
+        ${renderField({ name: 'analysis_date', label: 'Analiz Tarihi', type: 'date', value: new Date().toISOString().slice(0, 10), required: true })}
+        ${renderField({ name: 'ph', label: 'pH Değeri', type: 'number', placeholder: 'Örn: 6.8' })}
+        ${renderField({ name: 'organic_matter', label: 'Organik Madde (%)', placeholder: 'Örn: %2.4' })}
+        ${renderField({ name: 'nitrogen', label: 'Azot (N)', placeholder: 'Düşük / Orta / Yüksek' })}
+        ${renderField({ name: 'phosphorus', label: 'Fosfor (P)', placeholder: 'ppm veya seviye' })}
+        ${renderField({ name: 'potassium', label: 'Potasyum (K)', placeholder: 'ppm veya seviye' })}
+        ${renderField({ name: 'summary', label: 'Uzman Notu', type: 'textarea', full: true })}
+      </div>`,
+      onSubmit: async (fd) => {
+        await api.request('soil-analyses', { method: 'POST', bodyObj: Object.fromEntries(fd.entries()) });
+        toast('Toprak analizi kaydedildi.');
+        if (reload) reload();
+      }
+    });
+  }
+
+  function openMilkTankModal(reload) {
+    openFormDialog({
+      kicker: 'SÜT TANKI', title: 'Yeni Süt Soğutma Tankı',
+      fieldsHtml: `<div class="form-grid-2">
+        ${renderField({ name: 'name', label: 'Tank Adı', required: true, placeholder: 'Ana Soğutma Tankı' })}
+        ${renderField({ name: 'capacity_liters', label: 'Kapasite (Litre)', type: 'number', value: '1000', required: true })}
+        ${renderField({ name: 'current_liters', label: 'Mevcut Süt (Litre)', type: 'number', value: '0' })}
+        ${renderField({ name: 'temperature_c', label: 'Sıcaklık (°C)', type: 'number', value: '4.0' })}
+      </div>`,
+      onSubmit: async (fd) => {
+        await api.request('milk-tanks', { method: 'POST', bodyObj: Object.fromEntries(fd.entries()) });
+        toast('Süt tankı eklendi.');
+        reload();
+      }
+    });
+  }
+
+  function openMilkRecordModal(state, reload) {
+    const tankOpts = [{ value: '', label: 'Tank Seçilmedi' }, ...(state.milk_tanks || []).map(t => ({ value: t.id, label: `${t.name} (${t.current_liters}/${t.capacity_liters} L)` }))];
+    const animalOpts = [{ value: '', label: 'Sürü Geneli' }, ...(state.animals || []).filter(a => (a.status || 'aktif') === 'aktif' && a.sex === 'Dişi').map(a => ({ value: a.id, label: `${a.name} (${a.tag_id})` }))];
+    openFormDialog({
+      kicker: 'SÜT ÜRETİMİ', title: 'Günlük Süt Sağım / Kalite / Satış',
+      fieldsHtml: `<div class="form-grid-2">
+        ${renderField({ name: 'record_date', label: 'Tarih', type: 'date', value: new Date().toISOString().slice(0, 10), required: true })}
+        ${renderField({ name: 'shift', label: 'Sağım', type: 'select', options: [{ value: 'sabah', label: 'Sabah' }, { value: 'aksam', label: 'Akşam' }, { value: 'gunluk', label: 'Günlük Toplam' }] })}
+        ${renderField({ name: 'tank_id', label: 'Süt Tankı', type: 'select', options: tankOpts })}
+        ${renderField({ name: 'animal_id', label: 'Hayvan (Opsiyonel)', type: 'select', options: animalOpts })}
+        ${renderField({ name: 'liters', label: 'Sağılan Miktar (Litre)', type: 'number', value: '0', required: true })}
+        ${renderField({ name: 'waste_liters', label: 'Fire / İmha (Litre)', type: 'number', value: '0' })}
+        ${renderField({ name: 'fat_pct', label: 'Yağ Oranı (%)', type: 'number', placeholder: '3.8' })}
+        ${renderField({ name: 'protein_pct', label: 'Protein (%)', type: 'number', placeholder: '3.3' })}
+        ${renderField({ name: 'quality_grade', label: 'Kalite Sınıfı', type: 'select', options: ['A Sınıfı', 'B Sınıfı', 'Özel / Organik'] })}
+        ${renderField({ name: 'sold_liters', label: 'Satılan süt (litre)', type: 'number', value: '0' })}
+        ${renderField({ name: 'sale_amount', label: 'Süt Satış Tutarı (₺ · Opsiyonel)', type: 'number', value: '0' })}
+      </div>`,
+      onSubmit: async (fd) => {
+        const result = await api.request('milk-records', { method: 'POST', bodyObj: Object.fromEntries(fd.entries()) });
+        toast(result.queued ? 'Süt kaydı bağlantı sağlandığında gönderilecek.' : 'Süt kaydı eklendi.');
+        reload();
+      }
+    });
+  }
+
+  function openIotDeviceModal(state, reload) {
+    const fieldOpts = [{ value: '', label: 'Seçilmedi' }, ...(state.fields || []).map(f => ({ value: f.id, label: f.name }))];
+    const barnOpts = [{ value: '', label: 'Seçilmedi' }, ...(state.barns || []).map(b => ({ value: b.id, label: b.name }))];
+    openFormDialog({
+      kicker: 'IoT CİHAZ KAYDI', title: 'Yeni Sensör Düğümü Ekle',
+      fieldsHtml: `<div class="form-grid-2">
+        ${renderField({ name: 'name', label: 'Cihaz Adı', required: true, placeholder: 'Sera ESP32-01' })}
+        ${renderField({ name: 'device_type', label: 'Donanım', type: 'select', options: [{ value: 'esp32', label: 'ESP32' }, { value: 'raspberry_pi', label: 'Raspberry Pi' }, { value: 'arduino', label: 'Arduino' }, { value: 'other', label: 'Diğer' }] })}
+        ${renderField({ name: 'location_label', label: 'Konum Etiketi', placeholder: 'Ahır 1 veya Parsel 4' })}
+        ${renderField({ name: 'field_id', label: 'Bağlı Arazi', type: 'select', options: fieldOpts })}
+        ${renderField({ name: 'barn_id', label: 'Bağlı Ahır', type: 'select', options: barnOpts })}
+        ${renderField({ name: 'max_temp', label: 'Üst Sıcaklık Eşiği (°C)', type: 'number', placeholder: '32' })}
+        ${renderField({ name: 'min_soil_moisture', label: 'Min. Toprak Nemi (%)', type: 'number', placeholder: '25' })}
+        ${renderField({ name: 'min_water_level', label: 'Min. Su Seviyesi (%)', type: 'number', placeholder: '20' })}
+      </div>`,
+      onSubmit: async (fd) => {
+        const res = await api.request('iot/devices', { method: 'POST', bodyObj: Object.fromEntries(fd.entries()) });
+        toast('IoT cihazı kaydedildi.');
+        if (res.plain_token) {
+          openDrawer({
+            kicker: 'CİHAZ ANAHTARI (TEK SEFERLİK)',
+            title: res.item?.name || 'IoT Token',
+            bodyHtml: `
+              <p style="font-size:12px">Bu cihaz anahtarını güvenli bir yere kopyalayın; güvenlik gereği tekrar gösterilmez:</p>
+              <pre style="padding:10px;border-radius:8px;background:var(--surface-2);overflow:auto;font-size:11px">${esc(res.plain_token)}</pre>
+              <h4 style="margin-top:14px">Örnek HTTPS Veri Gönderimi (ESP32 / Raspberry Pi)</h4>
+              <pre style="padding:10px;border-radius:8px;background:var(--surface-2);overflow:auto;font-size:11px">curl -X POST http://SUNUCU/api/index.php?route=iot/ingest \\
+  -H "Authorization: Bearer ${esc(res.plain_token)}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"temperature":22.4,"humidity":61,"soil_moisture":42,"water_level":80}'</pre>
+            `,
+          });
+        }
+        reload();
+      }
+    });
+  }
+
+  window._cinarIotDemo = async (deviceId) => {
+    await api.request('iot/demo-simulate', { method: 'POST', bodyObj: { device_id: deviceId } });
+    toast('Sentetik DEMO sensör ölçümü kaydedildi.');
+    if (window._cinarReload) window._cinarReload();
+  };
+
+  window._cinarReverseFinance = (txId) => openFormDialog({
+    kicker: 'MUHASEBE DÜZELTME', title: `İşlem #${txId} İçin Ters / Düzeltme Fişi`,
+    fieldsHtml: renderField({ name: 'reason', label: 'Düzeltme Nedeni', value: 'Hatalı tutar/kategori düzeltmesi', required: true, full: true }),
+    onSubmit: async (fd) => {
+      await api.request(`finance/${txId}/reverse`, { method: 'POST', bodyObj: Object.fromEntries(fd.entries()) });
+      toast('İzlenebilir düzeltme fişi oluşturuldu.');
+      if (window._cinarReload) window._cinarReload();
+    }
+  });
+
+  window._cinarEquipmentLog = (eqId) => openFormDialog({
+    kicker: 'EKİPMAN KULLANIMI', title: 'Çalışma Saati & Yakıt Kaydı',
+    fieldsHtml: `<div class="form-grid-2">
+      ${renderField({ name: 'log_date', label: 'Tarih', type: 'date', value: new Date().toISOString().slice(0, 10), required: true })}
+      ${renderField({ name: 'hours_added', label: 'Eklenen Çalışma Saati', type: 'number', value: '2', required: true })}
+      ${renderField({ name: 'fuel_liters', label: 'Alınan Yakıt (Litre)', type: 'number', value: '0' })}
+      ${renderField({ name: 'fuel_cost', label: 'Yakıt Tutarı (₺)', type: 'number', value: '0' })}
+      ${renderField({ name: 'operator_name', label: 'Operatör / Sürücü' })}
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" name="sync_finance" value="1" checked> Yakıt tutarını finansa gider işle</label>
+    </div>`,
+    onSubmit: async (fd) => {
+      const body = Object.fromEntries(fd.entries());
+      body.equipment_id = eqId;
+      await api.request('equipment-logs', { method: 'POST', bodyObj: body });
+      toast('Çalışma saati ve yakıt kaydı işlendi.');
+      if (window._cinarReload) window._cinarReload();
+    }
+  });
+
+  async function loadUsers(state) {
     const box = document.getElementById('usersListBox');
     if (!box) return;
     try {
       const res = await api.request('users');
       const roles = ['admin', 'manager', 'worker', 'viewer'];
+      const assigned = u => state.farms.filter(f => u.allowed_farm_ids?.includes(Number(f.id)));
+      const isSelf = u => Number(u.id) === Number(state.current_user.id);
       box.innerHTML = (res.items || []).map(u => `
         <div class="kv-item" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <div>
             <strong>${esc(u.full_name)}</strong> (${esc(u.username)})
-            <br><small>${Number(u.active) ? 'Aktif' : 'Pasif'}</small>
+            <br><small>${Number(u.active) ? 'Aktif' : 'Pasif'} · ${u.role === 'admin' ? 'Tüm işletmeler' : esc(assigned(u).map(f => f.name).join(', ') || 'İşletme atanmamış')}</small>
           </div>
-          <div class="row-actions">
+          <div class="row-actions" ${isSelf(u) ? 'hidden' : ''}>
+            ${u.role !== 'admin' ? `<button type="button" class="btn-xs user-farms-btn" data-uid="${u.id}">İşletmeler</button>` : ''}
             <select class="user-role-sel" data-uid="${u.id}" aria-label="Rol seç" style="padding:4px 6px;border:1px solid var(--border);border-radius:6px;font-size:11px">
               ${roles.map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}
             </select>
@@ -1910,10 +2443,28 @@ window.CinarModules = (() => {
           </div>
         </div>`).join('') || '<small style="color:var(--muted)">Kullanıcı yok.</small>';
 
+      box.querySelectorAll('[hidden]').forEach(el => el.remove());
+      box.querySelectorAll('.user-farms-btn').forEach(btn => {
+        const user = res.items.find(u => String(u.id) === btn.dataset.uid);
+        btn.onclick = () => openFormDialog({
+          kicker: 'İŞLETME YETKİLERİ', title: user.full_name,
+          fieldsHtml: state.farms.map(f => `<label class="kv-item"><input type="checkbox" name="farm_access" value="${f.id}"
+            ${user.allowed_farm_ids?.includes(Number(f.id)) ? 'checked' : ''}> ${esc(f.name)}</label>`).join('')
+            + '<p>Seçimlerin tümünü kaldırırsanız bu hesap hiçbir işletmeye erişemez.</p>',
+          onSubmit: async fd => {
+            await api.request(`users/${user.id}`, { method: 'PATCH', bodyObj: { allowed_farm_ids: fd.getAll('farm_access').map(Number) } });
+            toast('İşletme yetkileri güncellendi.');
+            await loadUsers(state);
+          }
+        });
+      });
       box.querySelectorAll('.user-role-sel').forEach(sel => {
         sel.onchange = async () => {
-          await api.request(`users/${sel.dataset.uid}`, { method: 'PUT', bodyObj: { role: sel.value } });
-          toast('Kullanıcı rolü güncellendi.');
+          try {
+            await api.request(`users/${sel.dataset.uid}`, { method: 'PUT', bodyObj: { role: sel.value } });
+            toast('Kullanıcı rolü güncellendi.');
+          } catch (err) { toast(err.message); }
+          await loadUsers(state);
         };
       });
       box.querySelectorAll('.user-toggle-btn').forEach(btn => {
@@ -1921,7 +2472,7 @@ window.CinarModules = (() => {
           const next = btn.dataset.active === '1' ? 0 : 1;
           await api.request(`users/${btn.dataset.uid}`, { method: 'PUT', bodyObj: { active: next } });
           toast('Kullanıcı durumu güncellendi.');
-          loadUsers();
+          loadUsers(state);
         };
       });
       box.querySelectorAll('.user-del-btn').forEach(btn => {
@@ -1932,7 +2483,7 @@ window.CinarModules = (() => {
           onConfirm: async () => {
             await api.request(`users/${btn.dataset.uid}`, { method: 'DELETE' });
             toast('Kullanıcı silindi.');
-            loadUsers();
+            loadUsers(state);
           }
         });
       });
@@ -2002,10 +2553,16 @@ window.CinarModules = (() => {
     const form = document.getElementById('aiChatForm');
     const input = document.getElementById('aiPromptInput');
 
-    const appendMsg = (text, who) => {
+    const appendMsg = (text, who, sources = []) => {
       const div = document.createElement('div');
       div.className = `ai-msg ${who}`;
       div.textContent = text;
+      if (Array.isArray(sources) && sources.length) {
+        const sr = document.createElement('div');
+        sr.className = 'ai-sources-row';
+        sr.innerHTML = sources.map(s => `<span class="ai-source-chip">${esc(s.module)}: ${esc(s.label)}</span>`).join('');
+        div.appendChild(sr);
+      }
       chatBox.appendChild(div);
       chatBox.scrollTop = chatBox.scrollHeight;
     };
@@ -2032,7 +2589,7 @@ window.CinarModules = (() => {
         appendMsg(res.error || 'AI yanıt veremedi.', 'bot');
         return;
       }
-      appendMsg(res.reply || 'Yanıt alındı.', 'bot');
+      appendMsg(res.reply || 'Yanıt alındı.', 'bot', res.sources || []);
       if (res.draft_action) {
         const d = res.draft_action;
         const cap = d.capacity_check ? `<br><small>Hedef Ahır Kapasite: ${d.capacity_check.occupied}/${d.capacity_check.capacity} ${d.capacity_check.will_exceed ? '(UYARI: Kapasite aşılacak!)' : ''}</small>` : '';
@@ -2107,18 +2664,23 @@ window.CinarModules = (() => {
   return {
     render,
     meta,
+    applyBrandSettings,
     openAnimalDetail,
     openFieldDetail,
     openFarmModal,
     openFieldModal,
     openCropModal,
+    openSoilAnalysisModal,
     openAnimalModal,
+    openMilkTankModal,
+    openMilkRecordModal,
     openHealthModal,
     openBarnModal,
     openStockModal,
     openStockMovementModal,
     openFinanceModal,
     openEquipmentModal,
+    openIotDeviceModal,
     openTaskModal,
     openOrderModal,
   };

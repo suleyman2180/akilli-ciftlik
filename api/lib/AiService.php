@@ -125,6 +125,7 @@ class AiService
 
         $rawText = $res['text'];
         $parsed = $this->parseStructuredResponse($task, $rawText, $farmId);
+        $sources = $light ? [] : $this->buildContextSources($farmId, $farmContext);
 
         $this->db->insert('ai_logs', [
             'farm_id' => $farmId,
@@ -136,7 +137,7 @@ class AiService
             'status' => 'suggested',
         ]);
 
-        return array_merge(['ok' => true, 'configured' => true], $parsed);
+        return array_merge(['ok' => true, 'configured' => true, 'sources' => $sources], $parsed);
     }
 
     private function buildFarmContext(int $farmId): array
@@ -191,9 +192,28 @@ class AiService
         ];
     }
 
+    private function buildContextSources(int $farmId, array $ctx): array
+    {
+        if (!$ctx) {
+            return [];
+        }
+        $sources = [];
+        $sources[] = ['module' => 'İşletme', 'label' => (string)($ctx['farm_name'] ?? "İşletme #{$farmId}")];
+        $sources[] = ['module' => 'Hayvanlar', 'label' => ($ctx['animal_count'] ?? 0) . ' aktif kayıt'];
+        $sources[] = ['module' => 'Araziler', 'label' => count($ctx['fields'] ?? []) . ' parsel/tarla'];
+        $sources[] = ['module' => 'Stok', 'label' => count($ctx['stock'] ?? []) . ' kalem'];
+        $fin = $ctx['finance_summary'] ?? [];
+        $sources[] = [
+            'module' => 'Finans',
+            'label' => 'Gelir ' . number_format((float)($fin['total_income'] ?? 0), 0, ',', '.') . ' ₺ / Gider ' . number_format((float)($fin['total_expense'] ?? 0), 0, ',', '.') . ' ₺',
+        ];
+        $sources[] = ['module' => 'Görevler', 'label' => ($ctx['pending_tasks'] ?? 0) . ' bekleyen görev'];
+        return $sources;
+    }
+
     private function buildMessagesForTask(string $task, array $payload, array $ctx): array
     {
-        $sysBase = "Sen Çınar Akıllı Çiftlik Yönetim Sistemi'nin yapay zeka asistanısın. Yanıtlarını Türkçe ver. Veritabanına doğrudan yazma yetkin yok.";
+        $sysBase = "Sen OVA Akıllı Çiftlik 3.0 Yönetim Sistemi'nin yapay zeka asistanısın. Yanıtlarını Türkçe ver. Veritabanına doğrudan yazma yetkin yok.";
         // Sohbet/özet/analiz: DÜZ METİN. (Eskiden her görevde "JSON döndür" deniyordu; model sohbette bile ham JSON basıyordu.)
         $sys = $sysBase . " Soruya kısa, anlaşılır, düz metin bir Türkçe yanıt ver (en fazla 5-6 cümle). JSON, kod bloğu veya tablo kullanma. Yalnızca verilen işletme verilerine dayan; veride olmayan bir şeyi uydurma, bilmiyorsan söyle.";
         $sysAction = $sysBase . " Bu görevde yalnızca geçerli JSON döndür, başka metin yazma.";

@@ -33,7 +33,7 @@ class WeatherService
     private function fetchOpenMeteo(float $lat, float $lon): array
     {
         $url = sprintf(
-            'https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum&timezone=auto&forecast_days=7',
+            'https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,et0_fao_evapotranspiration&timezone=auto&forecast_days=7',
             urlencode((string)$lat),
             urlencode((string)$lon)
         );
@@ -65,8 +65,12 @@ class WeatherService
             $tMin = (float)($data['daily']['temperature_2m_min'][$i] ?? 0);
             $tMax = (float)($data['daily']['temperature_2m_max'][$i] ?? 0);
             $rain = (float)($data['daily']['precipitation_sum'][$i] ?? 0);
+            $et0 = isset($data['daily']['et0_fao_evapotranspiration'][$i]) ? round((float)$data['daily']['et0_fao_evapotranspiration'][$i], 2) : null;
             if ($tMin <= 0) {
                 $alerts[] = "{$d}: Don uyarısı (En düşük {$tMin}°C)";
+            }
+            if ($tMax >= 35) {
+                $alerts[] = "{$d}: Yüksek sıcaklık stresi uyarısı (En yüksek {$tMax}°C)";
             }
             if ($rain >= 20) {
                 $alerts[] = "{$d}: Şiddetli yağış uyarısı ({$rain} mm)";
@@ -76,6 +80,7 @@ class WeatherService
                 'temp_min' => $tMin,
                 'temp_max' => $tMax,
                 'precipitation' => $rain,
+                'et0' => $et0,
                 'weather_code' => (int)($data['daily']['weather_code'][$i] ?? 0),
             ];
         }
@@ -83,6 +88,8 @@ class WeatherService
         return [
             'ok' => true,
             'provider' => 'open-meteo',
+            'fetched_at' => date('c'),
+            'advisory_note' => 'Sulama ve don göstergeleri yalnızca planlama destek amaçlıdır; tarım uzmanı kararının yerine geçmez ve fiziksel pompa kontrolü yapmaz.',
             'current' => [
                 'temp' => $data['current']['temperature_2m'] ?? null,
                 'humidity' => $data['current']['relative_humidity_2m'] ?? null,
@@ -151,6 +158,8 @@ class WeatherService
         return [
             'ok' => true,
             'provider' => 'openweathermap',
+            'fetched_at' => date('c'),
+            'advisory_note' => 'Sulama ve don göstergeleri yalnızca planlama destek amaçlıdır; tarım uzmanı kararının yerine geçmez ve fiziksel pompa kontrolü yapmaz.',
             'current' => [
                 'temp' => $first['main']['temp'] ?? null,
                 'humidity' => $first['main']['humidity'] ?? null,

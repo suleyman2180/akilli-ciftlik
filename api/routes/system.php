@@ -173,7 +173,7 @@ if ($route === 'calendar' && $method === 'POST') {
         'farm_id' => $farmId,
         'title' => $title,
         'event_type' => Security::cleanString($b['event_type'] ?? 'genel', 60),
-        'event_date' => $b['event_date'] ?: date('Y-m-d'),
+        'event_date' => ($b['event_date'] ?? null) ?: date('Y-m-d'),
         'status' => Security::cleanString($b['status'] ?? 'Bekliyor', 50),
         'notes' => Security::cleanString($b['notes'] ?? '', 500),
     ]);
@@ -207,13 +207,32 @@ if ($route === 'upload' && $method === 'POST') {
     Security::jsonResponse(['ok' => true, 'file' => $info], 201);
 }
 
+// --- KULLANICI DASHBOARD TERCİHLERİ ---
+if ($route === 'user/preferences' && $method === 'POST') {
+    $b = Security::readJsonBody();
+    $prefs = $currentUser['preferences'] ?? [];
+    if (!is_array($prefs)) {
+        $prefs = [];
+    }
+    if (isset($b['dashboard_layout']) && is_array($b['dashboard_layout'])) {
+        $prefs['dashboard_layout'] = $b['dashboard_layout'];
+    }
+    if (isset($b['theme']) && in_array($b['theme'], ['light', 'dark'], true)) {
+        $prefs['theme'] = $b['theme'];
+    }
+    $db->update('users', (int)$currentUser['id'], [
+        'preferences' => json_encode($prefs, JSON_UNESCAPED_UNICODE),
+    ]);
+    Security::jsonResponse(['ok' => true, 'preferences' => $prefs]);
+}
+
 // --- AYARLAR (API ANAHTARI GÜVENLİ KAYIT) ---
 if ($route === 'settings' && $method === 'POST') {
-    Auth::requireRole($currentUser, ['admin', 'manager']);
+    Auth::requireRole($currentUser, ['admin']);
     $b = Security::readJsonBody();
     if (isset($b['brand_name'])) $db->setSetting('brand_name', Security::cleanString($b['brand_name'], 120));
     if (isset($b['brand_subtitle'])) $db->setSetting('brand_subtitle', Security::cleanString($b['brand_subtitle'], 160));
-    if (isset($b['brand_logo'])) $db->setSetting('brand_logo', Security::cleanString($b['brand_logo'], 500));
+    if (isset($b['brand_logo'])) $db->setSetting('brand_logo', Security::sanitizeLocalOrHttpPath((string)$b['brand_logo'], 500));
     if (isset($b['ai_provider'])) $db->setSetting('ai_provider', Security::cleanString($b['ai_provider'], 40));
     if (isset($b['ai_api_url'])) $db->setSetting('ai_api_url', Security::cleanString($b['ai_api_url'], 500));
     if (isset($b['ai_model'])) $db->setSetting('ai_model', Security::cleanString($b['ai_model'], 120));
@@ -232,18 +251,18 @@ if ($route === 'settings' && $method === 'POST') {
 
 // --- YEDEKLEME VE GERİ YÜKLEME ---
 if ($route === 'backups' && $method === 'GET') {
-    Auth::requireRole($currentUser, ['admin', 'manager']);
+    Auth::requireRole($currentUser, ['admin']);
     $bs = new BackupService($db, $config);
     Security::jsonResponse(['ok' => true, 'items' => $bs->listBackups()]);
 }
 if ($route === 'backups/create' && $method === 'POST') {
-    Auth::requireRole($currentUser, ['admin', 'manager']);
+    Auth::requireRole($currentUser, ['admin']);
     $bs = new BackupService($db, $config);
     $file = $bs->createBackupFile();
     Security::jsonResponse(['ok' => true, 'backup' => $file]);
 }
 if ($route === 'backups/export' && $method === 'GET') {
-    Auth::requireRole($currentUser, ['admin', 'manager']);
+    Auth::requireRole($currentUser, ['admin']);
     $bs = new BackupService($db, $config);
     Security::jsonResponse($bs->exportAll());
 }
@@ -300,7 +319,11 @@ if ($route === 'migrate-legacy' && $method === 'POST') {
 if ($route === 'audit-logs' && $method === 'GET') {
     Auth::requireRole($currentUser, ['admin', 'manager']);
     $allLogs = $db->all('audit_logs');
-    $farmLogs = array_values(array_filter($allLogs, fn($l) => $l['farm_id'] === null || (int)$l['farm_id'] === $farmId));
+    $isAdmin = ($currentUser['role'] ?? '') === 'admin';
+    $farmLogs = array_values(array_filter(
+        $allLogs,
+        fn($l) => ($isAdmin && $l['farm_id'] === null) || (int)($l['farm_id'] ?? 0) === $farmId
+    ));
     Security::jsonResponse(['ok' => true, 'items' => array_slice($farmLogs, 0, 200)]);
 }
 
@@ -313,6 +336,7 @@ if ($route === 'users' && $method === 'GET') {
         'full_name' => $u['full_name'],
         'email' => $u['email'] ?? '',
         'role' => $u['role'] ?? 'worker',
+        'allowed_farm_ids' => Auth::parseAllowedFarmIds($u['allowed_farm_ids'] ?? null),
         'active' => (int)($u['active'] ?? 1),
         'last_login_at' => $u['last_login_at'] ?? null,
     ], $db->all('users'));
@@ -324,25 +348,39 @@ if ($route === 'users' && $method === 'POST') {
     $username = Security::cleanString($b['username'] ?? '', 80);
     $fullName = Security::cleanString($b['full_name'] ?? '', 150);
     $password = (string)($b['password'] ?? '');
-    if ($username === '' || $fullName === '' || strlen($password) < 6) {
-        Security::errorResponse('Kullanıcı adı, ad soyad ve en az 6 karakterli şifre zorunludur.');
+    if ($username === '' || $fullName === '') {
+        Security::errorResponse('Kullanıcı adı ve ad soyad zorunludur.');
+    }
+    if ($pwErr = Security::validatePassword($password)) {
+        Security::errorResponse($pwErr);
     }
     foreach ($db->all('users') as $ex) {
         if (strcasecmp($ex['username'], $username) === 0) {
             Security::errorResponse('Bu kullanıcı adı zaten kayıtlı.');
         }
     }
-    $role = in_array($b['role'] ?? 'worker', ['admin', 'manager', 'worker', 'viewer'], true) ? $b['role'] : 'worker';
+    $role = $b['role'] ?? 'worker';
+    if (!in_array($role, ['admin', 'manager', 'worker', 'viewer'], true)) {
+        Security::errorResponse('Geçersiz kullanıcı rolü.');
+    }
+    $allowedFarms = null;
+    if ($role !== 'admin') {
+        $assigned = array_key_exists('allowed_farm_ids', $b) ? $b['allowed_farm_ids'] : [$farmId];
+        $allowedFarms = json_encode(Auth::validateFarmAssignment($assigned, $allFarms));
+    }
     $user = $db->insert('users', [
         'username' => $username,
         'full_name' => $fullName,
-        'email' => Security::cleanString($b['email'] ?? '', 180),
+        'email' => Security::cleanString($b['email'] ?? '', 180) ?: null,
         'password_hash' => password_hash($password, PASSWORD_DEFAULT),
         'role' => $role,
+        'allowed_farm_ids' => $allowedFarms,
+        'preferences' => null,
         'active' => 1,
         'last_login_at' => null,
     ]);
     unset($user['password_hash']);
+    $user['allowed_farm_ids'] = Auth::parseAllowedFarmIds($user['allowed_farm_ids'] ?? null);
     $db->audit($farmId, (int)$currentUser['id'], 'create', 'users', $user['id'], ['username' => $username, 'role' => $role]);
     Security::jsonResponse(['ok' => true, 'item' => $user], 201);
 }
@@ -354,12 +392,25 @@ if (preg_match('#^users/(\d+)$#', $route, $m)) {
         $upd = [];
         if (isset($b['full_name'])) $upd['full_name'] = Security::cleanString($b['full_name'], 150);
         if (isset($b['role']) && in_array($b['role'], ['admin', 'manager', 'worker', 'viewer'], true)) $upd['role'] = $b['role'];
+        if (array_key_exists('allowed_farm_ids', $b)) {
+            $upd['allowed_farm_ids'] = json_encode(Auth::validateFarmAssignment($b['allowed_farm_ids'], $allFarms));
+        } elseif (($upd['role'] ?? '') === 'admin') {
+            $upd['allowed_farm_ids'] = null;
+        }
         if (isset($b['active'])) $upd['active'] = (int)$b['active'] ? 1 : 0;
-        if (!empty($b['password']) && strlen((string)$b['password']) >= 6) {
+        if (!empty($b['password'])) {
+            if ($pwErr = Security::validatePassword((string)$b['password'])) {
+                Security::errorResponse($pwErr);
+            }
             $upd['password_hash'] = password_hash((string)$b['password'], PASSWORD_DEFAULT);
         }
+        if ($id === (int)$currentUser['id'] && (($upd['role'] ?? 'admin') !== 'admin' || !($upd['active'] ?? 1))) {
+            Security::errorResponse('Kendi yönetici yetkinizi kaldıramazsınız.');
+        }
         $u = $db->update('users', $id, $upd);
+        if (!$u) Security::errorResponse('Kullanıcı bulunamadı.', 404);
         unset($u['password_hash']);
+        $u['allowed_farm_ids'] = Auth::parseAllowedFarmIds($u['allowed_farm_ids'] ?? null);
         $db->audit($farmId, (int)$currentUser['id'], 'update', 'users', $id);
         Security::jsonResponse(['ok' => true, 'item' => $u]);
     }

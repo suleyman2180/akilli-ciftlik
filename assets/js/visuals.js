@@ -390,6 +390,11 @@ window.CinarVisuals = (() => {
           </div>
           <div class="vbc-cap-bar"><i style="width:${pct}%;background:${overCap ? '#dc2626' : '#2e9e5b'}"></i></div>
         </div>
+        <div class="vbc-comps" style="margin-top:6px">
+          <span class="badge ${barn.hygiene_status === 'Acil Temizlik' ? 'badge-red' : 'badge-gray'}">Hijyen: ${esc(barn.hygiene_status || 'Temiz')}</span>
+          <span class="badge ${barn.ventilation_status === 'Bakım Gerekli' ? 'badge-orange' : 'badge-gray'}">Havalandırma: ${esc(barn.ventilation_status || 'Normal')}</span>
+          ${barn.next_cleaning_date ? `<span class="badge badge-gray">Sonraki Temizlik: ${esc(barn.next_cleaning_date)}</span>` : ''}
+        </div>
 
         ${!compact ? `
           <div class="vbc-comps">
@@ -425,6 +430,9 @@ window.CinarVisuals = (() => {
     const pct = calcFillPct(amt, min);
     const daily = Number(item.daily_consumption || 0);
     const daysLeft = daily > 0 ? Math.floor(amt / daily) : null;
+    const estEndDate = daysLeft !== null
+      ? new Date(Date.now() + daysLeft * 86400000).toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric' })
+      : null;
     const kindLabels = { hay: 'Balya / Kaba Yem', milk: 'Süt Kabı / Tank', liquid: 'Sıvı / Tank', grain: 'Yem Silosu' };
 
     return `
@@ -434,7 +442,7 @@ window.CinarVisuals = (() => {
           <div class="vsc-head">
             <div>
               <strong>${esc(item.name)}</strong>
-              <small>${esc(item.category || kindLabels[kind])}</small>
+              <small>${esc(item.category || kindLabels[kind])}${item.lot_no ? ` · Lot: ${esc(item.lot_no)}` : ''}</small>
             </div>
             <span class="badge ${isLow ? 'badge-red' : 'badge-green'}">${isLow ? 'Kritik' : 'Yeterli'}</span>
           </div>
@@ -444,7 +452,7 @@ window.CinarVisuals = (() => {
           </div>
           <div class="vsc-track"><i style="width:${pct}%;background:${isLow ? '#dc2626' : '#265940'}"></i></div>
           <div class="vsc-badges">
-            ${daysLeft !== null ? `<span class="badge ${daysLeft <= 5 ? 'badge-red' : 'badge-orange'}">~${daysLeft} gün yeter</span>` : ''}
+            ${daysLeft !== null ? `<span class="badge ${daysLeft <= 5 ? 'badge-red' : 'badge-orange'}">~${daysLeft} gün (${esc(estEndDate)})</span>` : ''}
             ${getExpiryBadge(item.expiry_date)}
             ${Number(item.unit_cost || 0) > 0 ? `<span class="badge badge-gray">${money(item.unit_cost)}/${esc(item.unit || 'kg')}</span>` : ''}
           </div>
@@ -615,6 +623,9 @@ window.CinarVisuals = (() => {
     const pct = calcFillPct(amt, min);
     const daily = Number(item.daily_consumption || 0);
     const daysLeft = daily > 0 ? Math.floor(amt / daily) : null;
+    const estEndDate = daysLeft !== null
+      ? new Date(Date.now() + daysLeft * 86400000).toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric' })
+      : null;
     return `
       <div class="stock-row stock-row-visual ${isLow ? 'is-low' : ''}">
         <div class="stock-mini-svg">${renderStockSvg(item, true)}</div>
@@ -626,7 +637,7 @@ window.CinarVisuals = (() => {
           <div class="stock-track"><i style="width:${pct}%;background:${isLow ? '#dc2626' : '#265940'}"></i></div>
           <div class="stock-mini-meta">
             ${isLow ? '<span class="badge badge-red">Kritik</span>' : '<span class="badge badge-green">Yeterli</span>'}
-            ${daysLeft !== null ? `<span class="badge ${daysLeft <= 5 ? 'badge-red' : 'badge-orange'}">~${daysLeft} gün</span>` : ''}
+            ${daysLeft !== null ? `<span class="badge ${daysLeft <= 5 ? 'badge-red' : 'badge-orange'}">~${daysLeft}g (${esc(estEndDate)})</span>` : ''}
             ${getExpiryBadge(item.expiry_date)}
           </div>
         </div>

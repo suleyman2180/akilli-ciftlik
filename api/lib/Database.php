@@ -13,17 +13,20 @@ class Database
     private ?PDO $pdo = null;
     private string $driver;
     private string $jsonPath;
+    private array $pendingStore;
 
     public const TABLES = [
         'users', 'farms', 'farm_documents', 'farm_photos',
-        'fields', 'soil_analyses', 'crops', 'crop_operations',
-        'barns', 'barn_compartments', 'animals', 'animal_movements',
+        'fields', 'parcel_archives', 'soil_analyses', 'crops', 'crop_operations',
+        'barns', 'barn_compartments', 'animals', 'animal_movements', 'animal_weights',
+        'milk_tanks', 'milk_records',
         'health_records', 'breeding_records', 'warehouses',
         'stock_items', 'stock_movements', 'feed_recipes',
         'finance_transactions', 'debts_receivables',
-        'equipment', 'equipment_maintenance',
+        'equipment', 'equipment_maintenance', 'equipment_logs',
         'employees', 'tasks', 'contacts', 'orders',
-        'calendar_events', 'notifications', 'ai_logs', 'audit_logs', 'settings'
+        'calendar_events', 'notifications', 'iot_devices', 'iot_readings',
+        'ai_logs', 'audit_logs', 'settings'
     ];
 
     private const SECRET_SETTINGS = ['ai_api_key', 'weather_api_key'];
@@ -39,6 +42,10 @@ class Database
         }
         if (!is_dir($config['upload_dir'])) {
             mkdir($config['upload_dir'], 0775, true);
+        }
+        $uploadHt = rtrim($config['upload_dir'], '/') . '/.htaccess';
+        if (!is_file($uploadHt)) {
+            @file_put_contents($uploadHt, "Options -Indexes\n<FilesMatch \"\\.(?:php[0-9]?|phtml|phar|pl|py|jsp|asp|sh|cgi|html?|svg)\$\">\n    Require all denied\n</FilesMatch>\n");
         }
         if (!is_dir($config['backup_dir'])) {
             mkdir($config['backup_dir'], 0775, true);
@@ -81,17 +88,68 @@ class Database
     private function ensureJsonInitialized(): void
     {
         if (is_file($this->jsonPath)) {
+            $this->mutateJsonStore(function (&$store) {
+                $changed = false;
+                if (!isset($store['_meta']['auto_ids']) || !is_array($store['_meta']['auto_ids'])) {
+                    $store['_meta']['auto_ids'] = [];
+                    $changed = true;
+                }
+                foreach (self::TABLES as $t) {
+                    if (!isset($store[$t]) || !is_array($store[$t])) {
+                        $store[$t] = [];
+                        $changed = true;
+                    }
+                    if (!isset($store['_meta']['auto_ids'][$t])) {
+                        $maxId = 0;
+                        foreach ($store[$t] as $r) {
+                            $maxId = max($maxId, (int)($r['id'] ?? 0));
+                        }
+                        $store['_meta']['auto_ids'][$t] = $maxId;
+                        $changed = true;
+                    }
+                }
+                return $changed;
+            });
             return;
         }
+        $this->writeJsonStore($this->initialData());
+    }
+
+    // Yalnızca migration komutu çağırır. Dolu bir veritabanına örnek veri eklenmez.
+    public function initializeEmptyMysql(): bool
+    {
+        foreach (self::TABLES as $table) {
+            if ($this->pdo->query("SELECT 1 FROM `{$table}` LIMIT 1")->fetchColumn()) {
+                return false;
+            }
+        }
+        $data = $this->initialData();
+        $this->pdo->beginTransaction();
+        try {
+            foreach (self::TABLES as $table) {
+                foreach ($data[$table] as $row) {
+                    $this->insert($table, $row, true);
+                }
+            }
+            $this->pdo->commit();
+            return true;
+        } catch (Throwable $e) {
+            $this->pdo->rollBack();
+            throw $e;
+        }
+    }
+
+    private function initialData(): array
+    {
         $data = [
-            '_meta' => ['version' => 1, 'auto_ids' => []],
+            '_meta' => ['version' => 3, 'auto_ids' => []],
         ];
         foreach (self::TABLES as $t) {
             $data[$t] = [];
             $data['_meta']['auto_ids'][$t] = 0;
         }
 
-        // Sadece yeni JSON depolarında ilk yönetici hesabını oluştur.
+        // Sadece boş veritabanında ilk yönetici hesabını oluştur.
         $initialPassword = cfg('INITIAL_ADMIN_PASSWORD');
         if (strlen($initialPassword) < 12 || strlen($initialPassword) > 72 || trim($initialPassword) === '') {
             throw new RuntimeException('İlk kurulum için INITIAL_ADMIN_PASSWORD değerini 12–72 bayt olarak ayarlayın.');
@@ -100,26 +158,28 @@ class Database
         $data['users'][] = [
             'id' => 1,
             'username' => 'admin',
-            'full_name' => 'Çiftlik Yöneticisi',
-            'email' => 'yonetici@cinarciftlik.local',
+            'full_name' => 'OVA Çiftlik Yöneticisi',
+            'email' => 'yonetici@ova.local',
             'password_hash' => password_hash($initialPassword, PASSWORD_DEFAULT),
             'role' => 'admin',
+            'allowed_farm_ids' => null,
+            'preferences' => null,
             'active' => 1,
             'last_login_at' => null,
             'created_at' => date('Y-m-d H:i:s'),
             'updated_at' => date('Y-m-d H:i:s'),
         ];
 
-        // Varsayılan işletme: Çınar Çiftliği
+        // Varsayılan işletme: OVA Merkez Çiftliği
         $data['_meta']['auto_ids']['farms'] = 1;
         $data['farms'][] = [
             'id' => 1,
-            'name' => 'Çınar Çiftliği',
+            'name' => 'OVA Merkez Çiftliği',
             'logo_url' => '',
             'address' => 'Merkez Çiftlik Yerleşkesi',
             'city' => 'Bursa',
             'district' => 'Nilüfer',
-            'neighborhood' => 'Çınar Mahallesi',
+            'neighborhood' => 'OVA Yerleşkesi',
             'latitude' => 40.1885,
             'longitude' => 28.9784,
             'phone' => '',
@@ -149,7 +209,7 @@ class Database
             }
         }
 
-        $this->writeJsonStore($data);
+        return $data;
     }
 
     public function seedFromLegacyArray(array &$store, array $legacy, int $farmId): void
@@ -303,8 +363,36 @@ class Database
         }
     }
 
+    // Aynı işletmede stok, tank ve bağlı kayıtları tek işlemde güncelle.
+    public function farmWrite(int $farmId, callable $work): mixed
+    {
+        if ($this->driver === 'json') {
+            return $this->mutateJsonStore(function (&$store) use ($work) {
+                $this->pendingStore =& $store;
+                try {
+                    return $work();
+                } finally {
+                    unset($this->pendingStore);
+                }
+            });
+        }
+        $this->pdo->beginTransaction();
+        try {
+            $lock = $this->pdo->prepare('SELECT id FROM farms WHERE id = ? FOR UPDATE');
+            $lock->execute([$farmId]);
+            if (!$lock->fetchColumn()) throw new RuntimeException('İşletme bulunamadı.');
+            $result = $work();
+            $this->pdo->commit();
+            return $result;
+        } catch (Throwable $e) {
+            $this->pdo->rollBack();
+            throw $e;
+        }
+    }
+
     public function readJsonStore(): array
     {
+        if (isset($this->pendingStore)) return $this->pendingStore;
         $fp = fopen($this->jsonPath, 'r');
         if (!$fp) {
             return [];
@@ -339,6 +427,7 @@ class Database
      */
     public function mutateJsonStore(callable $callback): mixed
     {
+        if (isset($this->pendingStore)) return $callback($this->pendingStore);
         $fp = fopen($this->jsonPath, 'c+');
         if (!$fp) {
             throw new RuntimeException('Veritabanı dosyası açılamadı.');
@@ -346,14 +435,14 @@ class Database
         flock($fp, LOCK_EX);
         try {
             $raw = stream_get_contents($fp);
-            $store = json_decode($raw ?: '{}', true);
-            if (!is_array($store)) {
-                $store = [];
-            }
+            $store = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+            if (!is_array($store)) throw new RuntimeException('JSON veri dosyası geçersiz.');
             $result = $callback($store);
+            $encoded = json_encode($store, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
+            if ($encoded === $raw) return $result;
             ftruncate($fp, 0);
             rewind($fp);
-            fwrite($fp, json_encode($store, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+            fwrite($fp, $encoded);
             fflush($fp);
             return $result;
         } finally {
@@ -444,21 +533,22 @@ class Database
         return null;
     }
 
-    public function insert(string $table, array $data): array
+    public function insert(string $table, array $data, bool $preserveId = false): array
     {
         $this->assertTable($table);
         $now = date('Y-m-d H:i:s');
-        if (!isset($data['created_at'])) {
+        if ($table !== 'settings' && !isset($data['created_at'])) {
             $data['created_at'] = $now;
         }
         if ($this->driver === 'mysql') {
-            unset($data['id']);
+            if (!$preserveId) unset($data['id']);
+            if ($table === 'settings') unset($data['created_at']);
             $cols = array_keys($data);
             $placeholders = implode(',', array_fill(0, count($cols), '?'));
             $colSql = implode(',', array_map(fn($c) => '`' . preg_replace('/[^a-zA-Z0-9_]/', '', $c) . '`', $cols));
             $stmt = $this->pdo->prepare("INSERT INTO `{$table}` ({$colSql}) VALUES ({$placeholders})");
             $stmt->execute(array_values($data));
-            $id = (int)$this->pdo->lastInsertId();
+            $id = (int)($data['id'] ?? $this->pdo->lastInsertId());
             return $this->find($table, $id) ?? array_merge(['id' => $id], $data);
         }
 

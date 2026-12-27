@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * Veritabanı Migration Çalıştırıcısı
+ * Veritabanı Migration Çalıştırıcısı (MySQL 8 / MariaDB uyumlu ve tekrar çalıştırılabilir)
  * Kullanım: php database/migrate.php
  */
 
@@ -12,14 +12,10 @@ $dbCfg = $config['db'];
 if ($dbCfg['driver'] !== 'mysql') {
     echo "Bilgi: DB_DRIVER şu anda '{$dbCfg['driver']}'. MySQL migration çalıştırmak için .env içinde DB_DRIVER=mysql ayarlayın.\n";
     echo "Yine de JSON depolama dizini hazırlanıyor...\n";
-    if (!is_dir($config['storage_dir'])) {
-        mkdir($config['storage_dir'], 0775, true);
-    }
-    if (!is_dir($config['upload_dir'])) {
-        mkdir($config['upload_dir'], 0775, true);
-    }
-    if (!is_dir($config['backup_dir'])) {
-        mkdir($config['backup_dir'], 0775, true);
+    foreach ([$config['storage_dir'], $config['upload_dir'], $config['backup_dir']] as $dir) {
+        if (!is_dir($dir)) {
+            mkdir($dir, 0775, true);
+        }
     }
     echo "Hazır.\n";
     exit(0);
@@ -53,6 +49,22 @@ $applied = $pdo->query("SELECT migration FROM schema_migrations")->fetchAll(PDO:
 $files = glob(__DIR__ . '/migrations/*.sql');
 sort($files);
 
+function splitSqlStatements(string $sql): array
+{
+    $lines = preg_split('/\R/', $sql) ?: [];
+    $filtered = [];
+    foreach ($lines as $line) {
+        $trim = ltrim($line);
+        if (str_starts_with($trim, '--') || str_starts_with($trim, '#')) {
+            continue;
+        }
+        $filtered[] = $line;
+    }
+    $clean = implode("\n", $filtered);
+    $parts = preg_split('/;\s*(?:\R|$)/', $clean) ?: [];
+    return array_values(array_filter(array_map('trim', $parts), fn($s) => $s !== ''));
+}
+
 foreach ($files as $file) {
     $name = basename($file);
     if (in_array($name, $applied, true)) {
@@ -60,11 +72,28 @@ foreach ($files as $file) {
         continue;
     }
     echo "Uygulanıyor: {$name}...\n";
-    $sql = file_get_contents($file);
-    $pdo->exec($sql);
+    $sql = (string)file_get_contents($file);
+    foreach (splitSqlStatements($sql) as $stmtSql) {
+        try {
+            $pdo->exec($stmtSql);
+        } catch (PDOException $e) {
+            $code = (int)($e->errorInfo[1] ?? 0);
+            // 1050: table exists, 1060: duplicate column, 1061: duplicate key name
+            if (in_array($code, [1050, 1060, 1061], true)) {
+                echo "  Not (zaten mevcut): " . $e->getMessage() . "\n";
+                continue;
+            }
+            throw $e;
+        }
+    }
     $stmt = $pdo->prepare("INSERT INTO schema_migrations (migration) VALUES (?)");
     $stmt->execute([$name]);
     echo "Tamamlandı: {$name}\n";
 }
 
+require_once dirname(__DIR__) . '/api/lib/Database.php';
+$db = new Database($config);
+if ($db->initializeEmptyMysql()) {
+    echo "İlk yönetici ve başlangıç kayıtları oluşturuldu.\n";
+}
 echo "Tüm migration işlemleri başarıyla tamamlandı.\n";

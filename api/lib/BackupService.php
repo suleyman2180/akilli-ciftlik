@@ -32,6 +32,12 @@ class BackupService
                     fn($r) => !in_array((string)($r['setting_key'] ?? ''), self::SECRET_KEYS, true)
                 ));
             }
+            if ($table === 'iot_devices') {
+                $rows = array_map(function ($r) {
+                    $r['token_hash'] = '';
+                    return $r;
+                }, $rows);
+            }
             $payload['tables'][$table] = $rows;
         }
         return $payload;
@@ -112,6 +118,7 @@ class BackupService
                     $preservedSecrets[] = $sRow;
                 }
             }
+            $pdo->beginTransaction();
             $pdo->exec('SET FOREIGN_KEY_CHECKS=0');
             try {
                 foreach ($tables as $t => $rows) {
@@ -128,10 +135,14 @@ class BackupService
                         }
                     }
                     foreach ($rows as $r) {
-                        $this->db->insert($t, $r);
+                        $this->db->insert($t, $r, true);
                         $restoredCount++;
                     }
                 }
+                $pdo->commit();
+            } catch (Throwable $e) {
+                $pdo->rollBack();
+                throw $e;
             } finally {
                 $pdo->exec('SET FOREIGN_KEY_CHECKS=1');
             }

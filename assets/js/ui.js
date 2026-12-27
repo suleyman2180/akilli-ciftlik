@@ -134,7 +134,8 @@ window.CinarUI = (() => {
     return `
       <div class="table-wrapper" tabindex="0" role="region" aria-label="${esc(caption)}">
         <table>
-          <thead><tr>${columns.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr></thead>
+          <caption class="sr-only">${esc(caption)}</caption>
+          <thead><tr>${columns.map(c => `<th scope="col">${esc(c.label)}</th>`).join('')}</tr></thead>
           <tbody>
             ${rows.map(r => `<tr>${columns.map(c => `<td data-label="${esc(c.label)}">${c.render ? c.render(r) : esc(r[c.key] ?? '—')}</td>`).join('')}</tr>`).join('')}
           </tbody>

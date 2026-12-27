@@ -1,5 +1,5 @@
 /**
- * Çınar Akıllı Çiftlik Platformu - Ana Uygulama Kontrolcüsü
+ * OVA Akıllı Çiftlik 3.0 Platformu - Ana Uygulama Kontrolcüsü
  */
 (() => {
   const api = window.CinarAPI;
@@ -10,45 +10,150 @@
   let currentPage = 'dashboard';
   let financeChart = null;
   let animalChart = null;
+  let dashboardPeriod = localStorage.getItem('ovaDashboardPeriod') || '30d';
+  let dashboardLayout = null;
+  const layoutKey = () => 'ovaDashboardLayout:' + api.getUserId();
+
+  const WIDGET_CATALOG = [
+    { id: 'weather', label: 'Hava Durumu Özeti', group: 'left' },
+    { id: 'animals_fields', label: 'Hayvan & Arazi Kartları', group: 'left' },
+    { id: 'stock_strip', label: 'Stok Durumu Şeridi', group: 'left' },
+    { id: 'barn_finance', label: 'Ahır & Net Finans Kartları', group: 'left' },
+    { id: 'intensity', label: 'Doluluk Yoğunluğu', group: 'left' },
+    { id: 'satellite_map', label: 'Uydu Haritası', group: 'right' },
+    { id: 'gauge_ai', label: 'Kapasite & Mini AI', group: 'right' },
+    { id: 'chart_finance', label: 'Gelir & Gider Grafiği', group: 'charts', spanable: true },
+    { id: 'chart_animals', label: 'Hayvan Dağılım Grafiği', group: 'charts', spanable: true },
+    { id: 'panel_stock', label: 'Stok Seviyeleri', group: 'charts', spanable: true },
+    { id: 'panel_weather', label: 'Hava Tahmini Paneli', group: 'charts', spanable: true },
+    { id: 'panel_activity', label: 'Son İşlemler', group: 'charts', spanable: true },
+    { id: 'panel_tasks', label: 'Yaklaşan İşler', group: 'charts', spanable: true },
+  ];
 
   const $ = (s) => document.querySelector(s);
 
+  function moveNodeBefore(container, item, refNode) {
+    if (!container || !item) return;
+    if ('moveBefore' in Element.prototype && typeof container.moveBefore === 'function') {
+      try {
+        container.moveBefore(item, refNode || null);
+        return;
+      } catch (_) {}
+    }
+    if (refNode) refNode.before(item);
+    else container.append(item);
+  }
+
+  function applyDashboardLayout(layout) {
+    const cfg = layout || { hidden: [], span2: [], order: {} };
+    const hiddenSet = new Set(Array.isArray(cfg.hidden) ? cfg.hidden : []);
+    const spanSet = new Set(Array.isArray(cfg.span2) ? cfg.span2 : []);
+    document.querySelectorAll('#dashboardPage [data-widget-id]').forEach(el => {
+      const id = el.dataset.widgetId;
+      el.classList.toggle('widget-hidden', hiddenSet.has(id));
+      el.classList.toggle('widget-span-2', spanSet.has(id));
+    });
+    const groupContainers = {
+      left: $('#bentoColLeft'),
+      right: $('#bentoColRight'),
+      charts: $('#dashboardChartsGrid'),
+    };
+    const orderMap = cfg.order && typeof cfg.order === 'object' ? cfg.order : {};
+    Object.entries(groupContainers).forEach(([group, container]) => {
+      const ids = Array.isArray(orderMap[group]) ? orderMap[group] : [];
+      if (!container || !ids.length) return;
+      ids.forEach(id => {
+        const node = container.querySelector(`:scope > [data-widget-id="${CSS.escape(id)}"]`);
+        if (node) moveNodeBefore(container, node, null);
+      });
+    });
+  }
+
   async function init() {
+    if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
     if (localStorage.getItem('cinarTheme') === 'dark') {
       document.body.classList.add('dark');
     }
     $('#today').textContent = new Intl.DateTimeFormat('tr-TR', { dateStyle: 'medium' }).format(new Date());
     api.updateQueueBadge();
     bindStaticEvents();
+    applyDashboardLayout(dashboardLayout);
     window.CinarIcons.refresh();
 
+    if (localStorage.getItem('ovaLogoutPending')) {
+      showAuthScreen();
+      await finishLogout();
+      return;
+    }
+    let sess;
     try {
-      const sess = await api.request('auth/session', { skipQueue: true });
-      api.setCsrf(sess.csrf_token || '');
-      if (!sess.authenticated) {
-        showAuthScreen();
-        return;
-      }
-      applyUser(sess.user);
-      await migrateLegacyLocalStorageIfNeeded();
-      await loadBootstrap();
+      sess = await api.request('auth/session', { skipQueue: true });
     } catch (err) {
-      // Çevrimdışı ise IndexedDB önbelleğinden yükle
-      const cached = await api.cacheGet('bootstrap_' + api.getFarmId());
-      if (cached) {
-        state = cached;
-        hideAuthScreen();
-        ui.toast('Çevrimdışı mod: Önbellek verileri gösteriliyor.');
-        renderAll();
-      } else {
-        showAuthScreen();
+      if (err instanceof TypeError && api.resumeOffline()) {
+        const cached = await api.cacheGet('bootstrap_' + api.getFarmId());
+        if (cached && Number(cached.current_user?.id) === api.getUserId() && Number(cached.active_farm_id) === api.getFarmId()) {
+          state = cached;
+          applyUser(state.current_user);
+          hideAuthScreen();
+          api.updateQueueBadge();
+          renderAll();
+          ui.toast('Çevrimdışı modda kayıtlı veriler gösteriliyor.');
+          return;
+        }
       }
+      showAuthScreen();
+      return;
+    }
+    if (!sess.authenticated) {
+      localStorage.removeItem('ovaSessionUser');
+      showAuthScreen();
+      return;
+    }
+    await enterSession(sess);
+  }
+
+  async function enterSession(sess) {
+    api.startSession(sess.user, sess.csrf_token);
+    if (!api.getFarmId()) {
+      showAuthScreen('Hesabınıza işletme atanmamış. Sistem yöneticinize başvurun.');
+      return;
+    }
+    applyUser(sess.user);
+    if (sess.user.role === 'admin') await migrateLegacyLocalStorageIfNeeded();
+    const result = await api.syncQueue();
+    if (result.synced) ui.toast(result.synced + ' bekleyen işlem gönderildi.');
+    await loadBootstrap();
+  }
+
+  async function finishLogout() {
+    if (!navigator.onLine || !localStorage.getItem('ovaLogoutPending')) return;
+    try {
+      await api.request('auth/logout', { method: 'POST', skipQueue: true });
+      localStorage.removeItem('ovaLogoutPending');
+    } catch (_) {
+      ui.toast('Sunucudaki oturum, bağlantı sağlandığında kapatılacak.');
     }
   }
 
-  function showAuthScreen() {
+  function showAuthScreen(message = '') {
+    ++loadVersion;
+    ++weatherVersion;
+    api.endSession();
+    state = null;
+    window.CinarParcel?.hydrateFromState(null);
+    document.querySelectorAll('dialog[open]').forEach(d => d.close());
+    ui.closeDrawer();
+    for (const id of ['farmSelector','moduleContent','moduleCustomTop','drawerBody','globalSearchResults','formFields']) {
+      document.getElementById(id)?.replaceChildren();
+    }
+    $('#loginForm').reset();
+    $('#loginError').textContent = message;
+    $('#loginError').classList.toggle('hidden', !message);
     $('#authScreen').classList.remove('hidden');
     $('#appShell').classList.add('hidden');
+    navigate('dashboard');
   }
 
   function hideAuthScreen() {
@@ -58,10 +163,21 @@
 
   function applyUser(user) {
     if (!user) return;
-    hideAuthScreen();
     $('#userDisplayName').textContent = user.full_name || user.username;
     $('#userRoleLabel').textContent = user.role === 'admin' ? 'Sistem Yöneticisi' : (user.role || 'Yönetici');
-    $('#userAvatar').textContent = (user.full_name || user.username || 'Ç').charAt(0).toUpperCase();
+    $('#userAvatar').textContent = (user.full_name || user.username || 'O').charAt(0).toUpperCase();
+    const prefs = user.preferences || {};
+    dashboardLayout = null;
+    try { dashboardLayout = JSON.parse(localStorage.getItem(layoutKey()) || 'null'); } catch (_) {}
+    if (prefs.theme === 'dark' || prefs.theme === 'light') {
+      document.body.classList.toggle('dark', prefs.theme === 'dark');
+      localStorage.setItem('cinarTheme', prefs.theme);
+    }
+    if (prefs.dashboard_layout && typeof prefs.dashboard_layout === 'object') {
+      dashboardLayout = prefs.dashboard_layout;
+      localStorage.setItem(layoutKey(), JSON.stringify(dashboardLayout));
+      applyDashboardLayout(dashboardLayout);
+    }
     if (user.must_change_password) {
       ui.toast('Güvenlik uyarısı: Varsayılan parolayı Ayarlar bölümünden değiştirin.', 5000);
     }
@@ -81,27 +197,55 @@
     } catch (_) {}
   }
 
-  async function loadBootstrap() {
+  let loadVersion = 0;
+  async function loadBootstrap(farmId = api.getFarmId()) {
+    const userId = api.getUserId();
+    if (!userId) return false;
+    const version = ++loadVersion;
+    let next;
     try {
-      state = await api.request('bootstrap');
-      api.setFarmId(state.active_farm_id);
-      await api.cacheSet('bootstrap_' + state.active_farm_id, state);
+      next = await api.request('bootstrap', { farmId });
+      if (version !== loadVersion) return false;
+      await api.cacheSet('bootstrap_' + farmId, next);
     } catch (err) {
-      const cached = await api.cacheGet('bootstrap_' + api.getFarmId());
-      if (cached) {
-        state = cached;
-        ui.toast('Sunucuya ulaşılamadı, çevrimdışı önbellek yüklendi.');
-      } else {
-        ui.toast(err.message || 'Veriler yüklenemedi');
-        return;
+      if (version !== loadVersion) return false;
+      // Bir HTTP yetki hatası hiçbir zaman önbellek kullanımına izin vermez.
+      if (err instanceof TypeError) {
+        next = await api.cacheGet('bootstrap_' + farmId);
+        if (next && state && !state.farms.some(f => Number(f.id) === Number(farmId))) next = null;
       }
+      if (version !== loadVersion) return false;
+      if (!next) {
+        const message = err.message || 'Veriler yüklenemedi.';
+        if (!state || [401, 403, 404].includes(err.status)) showAuthScreen(message);
+        else { populateFarmSelector(); ui.toast(message); }
+        return false;
+      }
+      ui.toast('Bağlantı yok. Kayıtlı veriler gösteriliyor.');
     }
+    if (version !== loadVersion || userId !== api.getUserId()) return false;
+    if (Number(next.current_user?.id) !== userId || Number(next.active_farm_id) !== Number(farmId)) {
+      showAuthScreen('Oturum değişti. Yeniden giriş yapın.');
+      return false;
+    }
+    state = next;
+    api.setFarmId(farmId);
+    hideAuthScreen();
     renderAll();
+    return true;
   }
-  window.reloadFarmData = loadBootstrap;
+  window.reloadFarmData = () => loadBootstrap();
 
   function renderAll() {
     if (!state) return;
+    if (modules.applyBrandSettings) modules.applyBrandSettings(state.settings);
+    if (state.current_user?.preferences?.dashboard_layout && !dashboardLayout) {
+      dashboardLayout = state.current_user.preferences.dashboard_layout;
+    }
+    applyDashboardLayout(dashboardLayout);
+    if (window.CinarParcel?.hydrateFromState) {
+      window.CinarParcel.hydrateFromState(state);
+    }
     populateFarmSelector();
     renderDashboard();
     if (currentPage !== 'dashboard') {
@@ -161,7 +305,7 @@
     const occPct = capacity ? Math.min(100, Math.round((occupied / capacity) * 100)) : 0;
 
     const greetEl = $('#bentoGreetTitle');
-    if (greetEl) greetEl.textContent = `${activeFarm?.name || state.settings?.brand_name || 'Güven Kasap'}`;
+    if (greetEl) greetEl.textContent = `${activeFarm?.name || state.settings?.brand_name || 'OVA Akıllı Çiftlik'}`;
 
     const now = new Date();
     const trMonths = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
@@ -192,7 +336,7 @@
     if ($('#bentoIntensityLabel')) $('#bentoIntensityLabel').textContent = occPct >= 85 ? 'Yüksek Doluluk' : (occPct >= 40 ? 'Dengeli' : 'Rahat');
 
     // Harita glass overlay
-    if ($('#bmoFarmName')) $('#bmoFarmName').textContent = activeFarm?.name || 'Güven Kasap';
+    if ($('#bmoFarmName')) $('#bmoFarmName').textContent = activeFarm?.name || state.settings?.brand_name || 'OVA';
     if ($('#bmoAnimalCount')) $('#bmoAnimalCount').textContent = String(total);
     if ($('#bmoBarnCount')) $('#bmoBarnCount').textContent = String(barns.length);
     if ($('#bmoOccPct')) $('#bmoOccPct').textContent = `${occPct}%`;
@@ -236,6 +380,12 @@
           bubble.classList.remove('bai-typing');
           if (!r.ok) { bubble.textContent = r.error || 'AI bağlantısı yapılandırılmamış.'; return; }
           bubble.textContent = r.reply || 'Yanıt alındı.';
+          if (Array.isArray(r.sources) && r.sources.length) {
+            const sr = document.createElement('div');
+            sr.className = 'ai-sources-row';
+            sr.innerHTML = r.sources.map(s => `<span class="ai-source-chip">${ui.esc(s.module)}: ${ui.esc(s.label)}</span>`).join('');
+            bubble.appendChild(sr);
+          }
           if (r.draft_action) {
             const d = r.draft_action;
             const cc = d.capacity_check;
@@ -269,10 +419,59 @@
       };
     }
 
-    const income = tx.filter(x => x.tx_type === 'Gelir').reduce((a, b) => a + Number(b.amount || 0), 0);
-    const expense = tx.filter(x => x.tx_type === 'Gider').reduce((a, b) => a + Number(b.amount || 0), 0);
-    if (cmp) cmp.animateNumber($('#netBalance'), income - expense, { formatter: (n) => ui.money(n) });
-    else $('#netBalance').textContent = ui.money(income - expense);
+    const periodDaysMap = { '7d': 7, '30d': 30, '90d': 90 };
+    const periodDays = periodDaysMap[dashboardPeriod] || null;
+    document.querySelectorAll('#dashboardToolbar .dt-chip[data-period]').forEach(ch => {
+      ch.classList.toggle('active', ch.dataset.period === dashboardPeriod);
+    });
+    const toDayStr = (d) => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+    let periodTx = tx;
+    let prevNet = 0;
+    let hasPrev = false;
+    if (periodDays) {
+      const endD = new Date();
+      const startD = new Date(endD.getFullYear(), endD.getMonth(), endD.getDate() - (periodDays - 1));
+      const prevEndD = new Date(startD.getFullYear(), startD.getMonth(), startD.getDate() - 1);
+      const prevStartD = new Date(prevEndD.getFullYear(), prevEndD.getMonth(), prevEndD.getDate() - (periodDays - 1));
+      const startStr = toDayStr(startD);
+      const endStr = toDayStr(endD);
+      const prevStartStr = toDayStr(prevStartD);
+      const prevEndStr = toDayStr(prevEndD);
+      periodTx = tx.filter(x => {
+        const d = String(x.tx_date || '').slice(0, 10);
+        return d >= startStr && d <= endStr;
+      });
+      const prevTx = tx.filter(x => {
+        const d = String(x.tx_date || '').slice(0, 10);
+        return d >= prevStartStr && d <= prevEndStr;
+      });
+      hasPrev = prevTx.length > 0;
+      const pInc = prevTx.filter(x => x.tx_type === 'Gelir').reduce((a, b) => a + Number(b.amount || 0), 0);
+      const pExp = prevTx.filter(x => x.tx_type === 'Gider').reduce((a, b) => a + Number(b.amount || 0), 0);
+      prevNet = pInc - pExp;
+    }
+
+    const income = periodTx.filter(x => x.tx_type === 'Gelir').reduce((a, b) => a + Number(b.amount || 0), 0);
+    const expense = periodTx.filter(x => x.tx_type === 'Gider').reduce((a, b) => a + Number(b.amount || 0), 0);
+    const netVal = income - expense;
+    if (cmp) cmp.animateNumber($('#netBalance'), netVal, { formatter: (n) => ui.money(n) });
+    else $('#netBalance').textContent = ui.money(netVal);
+    if ($('#netBalancePeriodSub')) {
+      $('#netBalancePeriodSub').textContent = periodDays ? `Son ${periodDays} gün · Gelir − Gider` : 'Tüm dönemler · Gelir − Gider';
+    }
+    if ($('#dashboardPeriodComparison')) {
+      const compEl = $('#dashboardPeriodComparison');
+      if (!periodDays) {
+        compEl.textContent = `Tüm kayıtlar (${periodTx.length} işlem)`;
+      } else if (!hasPrev) {
+        compEl.textContent = `Son ${periodDays} gün: ${periodTx.length} işlem (önceki dönem kaydı yok)`;
+      } else {
+        const diff = netVal - prevNet;
+        const pctDiff = prevNet !== 0 ? Math.round((diff / Math.abs(prevNet)) * 100) : (diff > 0 ? 100 : (diff < 0 ? -100 : 0));
+        const sign = diff >= 0 ? '+' : '';
+        compEl.innerHTML = `Önceki ${periodDays} güne göre: <span class="delta-pill ${diff >= 0 ? 'up' : 'down'}">${sign}${ui.money(diff)} (${sign}${pctDiff}%)</span>`;
+      }
+    }
     $('#donutTotal').textContent = String(total);
 
     if (cmp) {
@@ -494,7 +693,7 @@
     }).addTo(heroSatelliteMap);
 
     L.marker([lat, lon]).addTo(heroSatelliteMap)
-      .bindPopup(`<b>${ui.esc(activeFarm?.name || 'Güven Kasap')}</b><br>${ui.esc(activeFarm?.address || '')}`);
+      .bindPopup(`<b>${ui.esc(activeFarm?.name || state.settings?.brand_name || 'OVA')}</b><br>${ui.esc(activeFarm?.address || '')}`);
 
     (state.barns || []).forEach(b => {
       if (b.latitude && b.longitude) {
@@ -563,6 +762,10 @@
   }
 
   function navigate(page) {
+    if (!state && page !== 'dashboard') {
+      ui.toast('Veriler yükleniyor, lütfen bekleyin...');
+      return;
+    }
     currentPage = page;
     document.querySelectorAll('.nav-link, .mobile-dock a').forEach(a => a.classList.toggle('active', a.dataset.page === page));
     $('#sidebar').classList.remove('open');
@@ -570,7 +773,7 @@
       $('#dashboardPage').classList.remove('hidden');
       $('#modulePage').classList.add('hidden');
       $('#pageCrumb').textContent = 'Genel Bakış';
-      renderDashboard();
+      if (state) renderDashboard();
     } else {
       $('#dashboardPage').classList.add('hidden');
       $('#modulePage').classList.remove('hidden');
@@ -587,10 +790,9 @@
       const body = Object.fromEntries(new FormData(e.target).entries());
       try {
         const res = await api.request('auth/login', { method: 'POST', bodyObj: body, skipQueue: true });
-        api.setCsrf(res.csrf_token || '');
-        applyUser(res.user);
-        await migrateLegacyLocalStorageIfNeeded();
-        await loadBootstrap();
+        localStorage.removeItem('ovaLogoutPending');
+        $('#loginPassword').value = '';
+        await enterSession(res);
       } catch (err) {
         errEl.textContent = err.message || 'Giriş başarısız';
         errEl.classList.remove('hidden');
@@ -598,12 +800,23 @@
     };
 
     $('#logoutBtn').onclick = async () => {
-      await api.request('auth/logout', { method: 'POST', skipQueue: true }).catch(() => {});
+      localStorage.setItem('ovaLogoutPending', '1');
       showAuthScreen();
+      await finishLogout();
     };
 
-    window.addEventListener('cinar:unauthorized', () => {
-      showAuthScreen();
+    window.addEventListener('cinar:unauthorized', () => showAuthScreen('Oturum değişti. Lütfen yeniden giriş yapın.'));
+    window.addEventListener('online', async () => {
+      api.updateQueueBadge();
+      if (localStorage.getItem('ovaLogoutPending')) return finishLogout();
+      const userId = api.getUserId();
+      if (!userId) return;
+      try {
+        const sess = await api.request('auth/session');
+        if (api.getUserId() !== userId) return;
+        if (Number(sess.user?.id) !== userId) return showAuthScreen('Oturum sona erdi. Yeniden giriş yapın.');
+        await enterSession(sess);
+      } catch (err) { ui.toast(err.message); }
     });
 
     document.addEventListener('click', (e) => {
@@ -637,9 +850,7 @@
           if (!state) return;
           const act = btn.dataset.quickAction;
           if (act === 'animal') modules.openAnimalModal(state, null, loadBootstrap);
-          else if (act === 'milk') modules.openStockModal(state, loadBootstrap, {
-            name: 'Günlük Süt Tankı', category: 'Süt / Ürün', unit: 'litre', amount: 120, min_limit: 40
-          });
+          else if (act === 'milk') modules.openMilkRecordModal(state, loadBootstrap);
           else if (act === 'stock') modules.openStockModal(state, loadBootstrap);
           else if (act === 'finance') modules.openFinanceModal(state, loadBootstrap);
           else if (act === 'task') modules.openTaskModal(state, loadBootstrap);
@@ -649,9 +860,7 @@
     }
 
     $('#farmSelector').onchange = async (e) => {
-      api.setFarmId(e.target.value);
-      await loadBootstrap();
-      ui.toast('İşletme değiştirildi.');
+      await window._cinarSwitchFarm(Number(e.target.value));
     };
 
     $('#searchInput').oninput = (e) => {
@@ -679,9 +888,24 @@
 
     $('#themeToggle').onclick = () => {
       document.body.classList.toggle('dark');
-      localStorage.setItem('cinarTheme', document.body.classList.contains('dark') ? 'dark' : 'light');
+      const theme = document.body.classList.contains('dark') ? 'dark' : 'light';
+      localStorage.setItem('cinarTheme', theme);
+      api.request('user/preferences', { method: 'POST', bodyObj: { theme }, skipQueue: true }).catch(() => {});
       if (state && currentPage === 'dashboard') drawCharts((state.animals || []).filter(a => (a.status || 'aktif') === 'aktif'), state.transactions || []);
     };
+
+    document.querySelectorAll('#dashboardToolbar .dt-chip[data-period]').forEach(btn => {
+      btn.onclick = () => {
+        dashboardPeriod = btn.dataset.period || '30d';
+        localStorage.setItem('ovaDashboardPeriod', dashboardPeriod);
+        if (state && currentPage === 'dashboard') renderDashboard();
+      };
+    });
+
+    const customizeBtn = $('#customizeDashboardBtn');
+    if (customizeBtn) {
+      customizeBtn.onclick = () => openDashboardCustomizeModal();
+    }
     const openPalette = () => {
       if (window.CinarComponents) {
         window.CinarComponents.openCommandPalette({ state, navigate, modules, reload: loadBootstrap });
@@ -722,7 +946,7 @@
           ${list.length ? list.map(item => `
             <div class="kv-item" style="margin-bottom:10px">
               <strong>${ui.esc(item.label || item.route)} (${ui.esc(item.method)})</strong>
-              <small>${ui.esc(item.created_at)} · Durum: ${ui.esc(item.error || item.status)}</small>
+              <small>${ui.esc(state.farms.find(f => Number(f.id) === item.farm_id)?.name || "İşletme #" + item.farm_id)} · ${ui.esc(item.created_at)} · Durum: ${ui.esc(item.error || item.status)}</small>
               <div class="row-actions" style="margin-top:8px">
                 <button type="button" class="btn-xs" onclick="window._cinarQueueSend(${item.id})">Gönder</button>
                 <button type="button" class="btn-xs danger" onclick="window._cinarQueueDiscard(${item.id})">Vazgeç</button>
@@ -744,12 +968,14 @@
   // Global aksiyon yardımcıları
   window._cinarDelete = (route, id) => {
     ui.confirmAction({
-      title: 'Kaydı Sil',
-      message: 'Bu kaydı kalıcı olarak silmek istediğinize emin misiniz?',
-      okLabel: 'Sil',
+      title: route === 'milk-records' ? 'Süt kaydını iptal et' : 'Kaydı Sil',
+      message: route === 'milk-records'
+        ? 'Tank miktarı geri alınacak ve bağlı satış varsa düzeltme fişi oluşturulacak. Devam edilsin mi?'
+        : 'Bu kaydı kalıcı olarak silmek istediğinize emin misiniz?',
+      okLabel: route === 'milk-records' ? 'Kaydı iptal et' : 'Sil',
       onConfirm: async () => {
-        await api.request(`${route}/${id}`, { method: 'DELETE' });
-        ui.toast('Kayıt silindi.');
+        const result = await api.request(`${route}/${id}`, { method: 'DELETE' });
+        ui.toast(result.queued ? 'İşlem bağlantı sağlandığında gönderilecek.' : (route === 'milk-records' ? 'Süt kaydı iptal edildi.' : 'Kayıt silindi.'));
         loadBootstrap();
       }
     });
@@ -774,9 +1000,17 @@
     if (f) modules.openFieldDetail(f, state);
   };
   window._cinarSwitchFarm = async (id) => {
-    api.setFarmId(id);
-    await loadBootstrap();
-    ui.toast('İşletme değiştirildi.');
+    if (!state?.farms.some(f => Number(f.id) === Number(id))) return;
+    const selector = $('#farmSelector');
+    selector.value = String(state.active_farm_id);
+    selector.disabled = true;
+    try {
+      if (await loadBootstrap(Number(id))) {
+        ui.closeDrawer();
+        $('#globalSearchResults').replaceChildren();
+        ui.toast('İşletme değiştirildi.');
+      }
+    } finally { selector.disabled = false; }
   };
   window._cinarEditFarm = (id) => {
     const f = (state.farms || []).find(x => Number(x.id) === Number(id));
@@ -938,19 +1172,116 @@
     a.click();
   };
 
+  function openDashboardCustomizeModal() {
+    const cur = dashboardLayout || { hidden: [], span2: [], order: {} };
+    const hiddenSet = new Set(cur.hidden || []);
+    const spanSet = new Set(cur.span2 || []);
+    const orderByGroup = {
+      left: [...(cur.order?.left || WIDGET_CATALOG.filter(w => w.group === 'left').map(w => w.id))],
+      right: [...(cur.order?.right || WIDGET_CATALOG.filter(w => w.group === 'right').map(w => w.id))],
+      charts: [...(cur.order?.charts || WIDGET_CATALOG.filter(w => w.group === 'charts').map(w => w.id))],
+    };
+    const byId = Object.fromEntries(WIDGET_CATALOG.map(w => [w.id, w]));
+    const orderedWidgets = [
+      ...orderByGroup.left,
+      ...orderByGroup.right,
+      ...orderByGroup.charts,
+    ].map(id => byId[id]).filter(Boolean);
+    WIDGET_CATALOG.forEach(w => {
+      if (!orderedWidgets.some(x => x.id === w.id)) orderedWidgets.push(w);
+    });
+
+    const renderRowsHtml = () => orderedWidgets.map(w => `
+      <div class="customize-row" data-cw-id="${w.id}" data-cw-group="${w.group}">
+        <label>
+          <input type="checkbox" name="cw_visible" value="${w.id}" ${hiddenSet.has(w.id) ? '' : 'checked'}>
+          <span>${ui.esc(w.label)}</span>
+        </label>
+        <div class="customize-row-controls">
+          ${w.spanable ? `<button type="button" class="btn-xs" data-cw-span="${w.id}" aria-pressed="${spanSet.has(w.id)}">${spanSet.has(w.id) ? 'Geniş (2x)' : 'Normal'}</button>` : ''}
+          <button type="button" class="btn-xs" data-cw-up="${w.id}" aria-label="${ui.esc(w.label)} yukarı taşı">↑</button>
+          <button type="button" class="btn-xs" data-cw-down="${w.id}" aria-label="${ui.esc(w.label)} aşağı taşı">↓</button>
+        </div>
+      </div>`).join('');
+
+    ui.openFormDialog({
+      kicker: 'PANO ÖZELLEŞTİRME',
+      title: 'Dashboard Kartlarını Düzenle',
+      submitLabel: 'Kaydet',
+      fieldsHtml: `
+        <p style="font-size:12px;color:var(--muted);margin:0 0 10px">Kartları gizleyip gösterebilir, aynı grup içindeki sıralamayı ↑/↓ ile değiştirebilir ve grafik kartlarını genişletebilirsiniz.</p>
+        <div class="customize-list" id="customizeWidgetList">${renderRowsHtml()}</div>
+        <div style="margin-top:10px;display:flex;justify-content:flex-end">
+          <button type="button" class="btn-xs" id="resetDashboardLayoutBtn">Varsayılana Sıfırla</button>
+        </div>`,
+      onMount: (form) => {
+        const listEl = form.querySelector('#customizeWidgetList');
+        const moveInGroup = (id, dir) => {
+          const row = listEl.querySelector(`.customize-row[data-cw-id="${id}"]`);
+          if (!row) return;
+          const group = row.dataset.cwGroup;
+          const siblings = [...listEl.querySelectorAll(`.customize-row[data-cw-group="${group}"]`)];
+          const idx = siblings.indexOf(row);
+          const targetIdx = idx + dir;
+          if (targetIdx < 0 || targetIdx >= siblings.length) return;
+          const targetRow = siblings[targetIdx];
+          if (dir < 0) moveNodeBefore(listEl, row, targetRow);
+          else moveNodeBefore(listEl, row, targetRow.nextElementSibling);
+          const focusBtn = row.querySelector(dir < 0 ? `[data-cw-up="${id}"]` : `[data-cw-down="${id}"]`);
+          focusBtn?.focus({ preventScroll: true });
+        };
+        listEl.addEventListener('click', (e) => {
+          const spanBtn = e.target.closest('[data-cw-span]');
+          if (spanBtn) {
+            const id = spanBtn.dataset.cwSpan;
+            if (spanSet.has(id)) spanSet.delete(id); else spanSet.add(id);
+            spanBtn.setAttribute('aria-pressed', String(spanSet.has(id)));
+            spanBtn.textContent = spanSet.has(id) ? 'Geniş (2x)' : 'Normal';
+            return;
+          }
+          const upBtn = e.target.closest('[data-cw-up]');
+          if (upBtn) { moveInGroup(upBtn.dataset.cwUp, -1); return; }
+          const downBtn = e.target.closest('[data-cw-down]');
+          if (downBtn) { moveInGroup(downBtn.dataset.cwDown, 1); }
+        });
+        form.querySelector('#resetDashboardLayoutBtn').onclick = () => {
+          dashboardLayout = { hidden: [], span2: [], order: {} };
+          localStorage.removeItem(layoutKey());
+          applyDashboardLayout(dashboardLayout);
+          api.request('user/preferences', { method: 'POST', bodyObj: { dashboard_layout: dashboardLayout }, skipQueue: true }).catch(() => {});
+          document.getElementById('appDialog').close();
+          ui.toast('Dashboard düzeni varsayılana sıfırlandı.');
+        };
+      },
+      onSubmit: async (_fd, form) => {
+        const listEl = form.querySelector('#customizeWidgetList');
+        const hidden = [];
+        const order = { left: [], right: [], charts: [] };
+        listEl.querySelectorAll('.customize-row').forEach(row => {
+          const id = row.dataset.cwId;
+          const group = row.dataset.cwGroup;
+          const cb = row.querySelector('input[name="cw_visible"]');
+          if (cb && !cb.checked) hidden.push(id);
+          if (order[group]) order[group].push(id);
+        });
+        dashboardLayout = { hidden, span2: [...spanSet], order };
+        localStorage.setItem(layoutKey(), JSON.stringify(dashboardLayout));
+        applyDashboardLayout(dashboardLayout);
+        await api.request('user/preferences', { method: 'POST', bodyObj: { dashboard_layout: dashboardLayout }, skipQueue: true }).catch(() => {});
+        ui.toast('Dashboard düzeni kaydedildi.');
+      }
+    });
+  }
+
   window._cinarQueueSend = async (id) => {
-    const list = await api.queueList();
-    const item = list.find(x => x.id === id);
-    if (!item) return;
-    try {
-      await api.request(item.route, { method: item.method, bodyObj: item.body, skipQueue: true });
-      await api.queueDelete(id);
-      ui.toast('İşlem gönderildi.');
-      loadBootstrap();
-      ui.closeDrawer();
-    } catch (err) {
-      ui.toast(err.message);
+    const result = await api.syncQueue(null, id);
+    if (!result.synced) {
+      ui.toast('İşlem gönderilemedi. Bağlantıyı ve yetkilerinizi kontrol edin.');
+      return;
     }
+    ui.toast('İşlem gönderildi.');
+    loadBootstrap();
+    ui.closeDrawer();
   };
 
   window._cinarQueueDiscard = async (id) => {

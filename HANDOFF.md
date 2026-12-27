@@ -1,3 +1,33 @@
+# akilli-ciftlik — Teknik devir ve iş planı
+
+27 Aralık 2026 · İncelemeye hazır · [İncelenen main sürümü](https://github.com/suleyman2180/akilli-ciftlik/commit/81c80ea3f23448e8cbea30d0751c5cc19d9318f2) · Çalışma dalı `handoff/repo-review-20261227-7750`
+
+## Mevcut durum ve kanıtlar
+
+OVA 3.0, PHP API ve çevrimdışı istemci kullanıyor. Varsayılan kayıt ortamı `storage/db.json`. Önceki devirdeki ilk rapor tarihsel bir değerlendirme. Özellikle işletme izolasyonu için eski bulguları doğrudan açık hata sayma. `database/migrations/004_offline_operations.sql` ve `assets/js/api.js` senkronizasyon incelemesinin başlangıç noktaları.
+
+## İlk adım
+
+İki ayrı deneme işletmesi aç. Birinde çevrimdışı işlem oluştur, kullanıcıyı değiştir ve bağlantıyı geri getir. Kuyruğun hangi işletmeye ait olduğunu ve sunucudaki kayıt sayısını karşılaştır.
+
+## Öncelikli işler ve kabul ölçütleri
+
+- [ ] **P1 — Belge erişimini sınırla** Önceki raporda doğrudan sunulan dosyaları `uploads/.htaccess` ve API düzeyinde kontrol et. Özel dosyaları yetki denetimli indirmeye taşı. Sahibi dosyayı alabilmeli, diğer işletme ve oturumsuz istemci içeriği görememeli.
+
+- [ ] **P2 — Eski kuyruğu kurtar** Sahip bilgisi eksik IndexedDB satırlarını ayrı listele. Kullanıcı onaylamadan gönderme. Aynı işlem iki kez iletildiğinde tek kayıt oluşmalı, iptal edilen satır korunmalı.
+
+- [ ] **P3 — Depolama eşitliğini ölç** Aynı örnek localStorage aktarımını JSON ve SQL üzerinde karşılaştır. İşletme, ilişki ve toplamlar eşleşmeli. Ardından tarih aralığı seçimi ve AI kaynak bağlantılarını ayrı kullanıcı senaryolarıyla ele al.
+
+## Doğrulama ve teslim
+
+`bash tests/run_all.sh` PHP ve JS sözdizimini, API ve tarayıcı akışlarını kapsıyor. Ayrı boş test veritabanında `php tests/api_integration_test.php --mysql` çalıştır. Önceki sonuçları yeni sürüm için geçerli sayma. Apache ve canlı sağlayıcıları ayrı raporla.
+
+Bu devirde yalnızca belge değişti. Bulgular seçili dosyaların statik incelemesine dayanıyor. Çalışma zamanı testleri yapılmadı. İşleri kapatırken denenen sürümü, ortamı ve beklenen sonuçla gerçekleşen sonucu kaydet.
+
+---
+
+## Önceki devir notu ve tarihçe
+
 # OVA Akıllı Çiftlik 3.0 | Devir notu
 
 ## Son durum

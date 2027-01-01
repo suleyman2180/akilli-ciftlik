@@ -1032,6 +1032,36 @@
     });
   };
 
+  window._cinarOpenAiSource = (source) => {
+    const farmId = Number(source?.farm_id);
+    if (!state || !api.getUserId() || farmId !== api.getFarmId() ||
+        farmId !== Number(state.active_farm_id)) {
+      ui.toast('Kaynak için ilgili işletmenin açık olması gerekir.'); return;
+    }
+    const pages = {
+      farms:['farms', [['name','İşletme'],['city','İl'],['district','İlçe']]],
+      animals:['animals', [['name','Hayvan'],['tag_id','Küpe'],['type','Tür'],['breed','Irk'],['barn_name','Ahır']]],
+      barns:['barns', [['name','Ahır'],['capacity','Kapasite'],['occupied','Doluluk']]],
+      fields:['fields', [['name','Arazi'],['field_type','Tür'],['area_dekar','Alan (da)']]],
+      stock:['stock_items', [['name','Stok'],['amount','Miktar'],['unit','Birim'],['min_limit','Alt sınır']]],
+      finance:['transactions', []], tasks:['tasks', []],
+    };
+    const schema = Object.hasOwn(pages,source.page) ? pages[source.page] : null;
+    if (!schema) return;
+    if (!source.record_id) { navigate(source.page); return; }
+    const id = Number(source.record_id);
+    const record = (state[schema[0]] || []).find(row => Number(row.id) === id &&
+      (source.page === 'farms' ? Number(row.id) === farmId : Number(row.farm_id) === farmId));
+    if (!record || !schema[1].length) { ui.toast('Kaynak kayıt artık mevcut değil.'); return; }
+    ui.openDrawer({
+      kicker:'AI BAĞLAM KAYDI', title:`${source.module} #${id}`,
+      bodyHtml:`<p>Mevcut kayıt; AI yanıtı tarihindeki değerler değişmiş olabilir.</p>
+        ${schema[1].map(([key,label])=>`<div class="kv-item"><small>${ui.esc(label)}</small><strong>${ui.esc(record[key] ?? '—')}</strong></div>`).join('')}
+        <button type="button" id="aiSourcePageBtn" class="btn-outline">İlgili bölüme git</button>`,
+      onMount: drawer => { drawer.querySelector('#aiSourcePageBtn').onclick=()=>{ui.closeDrawer();navigate(source.page);}; }
+    });
+  };
+
   window._cinarAnimalDetail = (id) => modules.openAnimalDetail(id);
   window._cinarFieldDetail = (id) => {
     const f = (state.fields || []).find(x => Number(x.id) === Number(id));

@@ -597,6 +597,30 @@ assertTrue(apiReq('POST','migrate-legacy',['legacy_data'=>$badDate],[],$farm2Id)
 $afterBad = apiReq('GET', 'bootstrap',null,[],$farm2Id)['body'];
 assertTrue(count($afterBad['barns'])===count($again['barns']), 'Invalid legacy package makes no partial writes');
 
+// Build AI source descriptors locally from the same disposable database;
+// no live AI provider or secret is used.
+require_once $rootDir . '/api/lib/Security.php';
+require_once $rootDir . '/api/lib/Database.php';
+require_once $rootDir . '/api/lib/AiService.php';
+$sourceConfig = [
+    'root_dir'=>$rootDir,'storage_dir'=>$storageDir,'upload_dir'=>$uploadDir,'backup_dir'=>$backupDir,
+    'db'=>['driver'=>$env['DB_DRIVER'],'host'=>$env['DB_HOST']??'127.0.0.1','port'=>(int)($env['DB_PORT']??3306),'name'=>$env['DB_NAME']??'unused','user'=>$env['DB_USER']??'unused','pass'=>(string)getenv('DB_PASS'),'charset'=>'utf8mb4'],
+    'security'=>['app_secret'=>'synthetic-test-only'],
+];
+$sourceDb = new Database($sourceConfig);
+$sourceAi = new AiService($sourceDb,$sourceConfig);
+$ctxMethod = new ReflectionMethod(AiService::class,'buildFarmContext');
+$sourceMethod = new ReflectionMethod(AiService::class,'buildContextSources');
+$ctx = $ctxMethod->invoke($sourceAi,$farm2Id);
+$sources = $sourceMethod->invoke($sourceAi,$farm2Id,$ctx);
+$recordSources = array_values(array_filter($sources,fn($r)=>isset($r['record_id'])));
+$sourceStock = array_values(array_filter($recordSources,fn($r)=>($r['page']??'')==='stock' && (int)$r['record_id']===(int)$stocks[0]['id']));
+assertTrue(count($sourceStock)===1,'AI stock source points to the actual selected-farm record');
+$sourceAnimal = array_values(array_filter($recordSources,fn($r)=>($r['page']??'')==='animals' && (int)$r['record_id']===(int)$animals[0]['id']));
+assertTrue(count($sourceAnimal)===1,'AI animal source points to an actual context record');
+assertTrue(count($recordSources)>0 && count(array_filter($sources,fn($r)=>(int)($r['farm_id']??0)===$farm2Id))===count($sources),'Every AI source is scoped to the selected farm');
+assertTrue(!in_array($animalId,array_column(array_filter($recordSources,fn($r)=>($r['page']??'')==='animals'),'record_id')),'AI sources exclude animals from another farm');
+
 $backup = apiReq('GET', 'backups/export');
 assertTrue($backup['status'] === 200 && !isset($backup['body']['tables']['users']) && empty($backup['body']['tables']['iot_devices'][0]['token_hash']), 'Backup excludes accounts and device credentials');
 $r = apiReq('POST', 'backups/restore', $backup['body']);

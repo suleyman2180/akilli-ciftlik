@@ -1,6 +1,6 @@
 // OVA Akıllı Çiftlik 3.0 — Kontrollü Statik Kabuk Service Worker
 // Oturumlu / özel API yanıtlarını ASLA önbelleğe almaz; yalnızca statik kabuk dosyalarını hızlandırır.
-const SHELL_CACHE = 'ova-shell-v9';
+const SHELL_CACHE = 'ova-shell-v10';
 const SHELL_FILES = [
   './',
   './index.html',

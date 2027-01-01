@@ -2560,7 +2560,17 @@ window.CinarModules = (() => {
       if (Array.isArray(sources) && sources.length) {
         const sr = document.createElement('div');
         sr.className = 'ai-sources-row';
-        sr.innerHTML = sources.map(s => `<span class="ai-source-chip">${esc(s.module)}: ${esc(s.label)}</span>`).join('');
+        const label = document.createElement('small');
+        label.textContent = 'AI’ya sağlanan işletme bağlamı (örnek kayıtlar ve özetler):';
+        div.appendChild(label);
+        sources.forEach(source => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'ai-source-chip';
+          button.textContent = `${source.module}: ${source.label}${source.record_id ? ' (#' + source.record_id + ')' : ''}`;
+          button.onclick = () => window._cinarOpenAiSource?.(source);
+          sr.appendChild(button);
+        });
         div.appendChild(sr);
       }
       chatBox.appendChild(div);
@@ -2569,6 +2579,7 @@ window.CinarModules = (() => {
 
     // Tek noktadan AI çağrısı: "düşünüyor..." göstergesi + hata yakalama (hatalar sohbette görünür)
     const askAi = async (bodyObj) => {
+      const requestUser = api.getUserId(), requestFarm = api.getFarmId();
       const typing = document.createElement('div');
       typing.className = 'ai-msg bot ai-typing';
       typing.textContent = 'AI düşünüyor...';
@@ -2577,9 +2588,11 @@ window.CinarModules = (() => {
       try {
         const res = await api.request('ai/task', { method: 'POST', bodyObj });
         typing.remove();
+        if (requestUser !== api.getUserId() || requestFarm !== api.getFarmId() || !chatBox.isConnected) return;
         handleAiResponse(res);
       } catch (err) {
         typing.remove();
+        if (requestUser !== api.getUserId() || requestFarm !== api.getFarmId() || !chatBox.isConnected) return;
         appendMsg(err.message || 'AI yanıt veremedi.', 'bot');
       }
     };

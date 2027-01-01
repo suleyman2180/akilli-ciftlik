@@ -389,6 +389,26 @@ try {
   check(await waitUntil('!!localStorage.getItem("cinarLegacyMigrated")'), 'Confirmed legacy import marks success only after server writes');
   check(await cdp.eval(`CinarAPI.request('bootstrap',{farmId:${importFarm}}).then(r=>r.tasks.filter(t=>t.title==='Browser Legacy Import').length===1)`), 'Only confirmed farm receives one imported reminder');
 
+  // The browser renderer is exercised with a local synthetic AI response;
+  // API tests independently validate source descriptors from actual fixture rows.
+  const sourceFarm = await cdp.eval('CinarAPI.getFarmId()');
+  const sourceId = await cdp.eval(`CinarAPI.request('stock',{method:'POST',bodyObj:{name:'AI Source Stock',amount:12,unit:'kg'}}).then(r=>r.item.id)`);
+  await cdp.eval('window.reloadFarmData()');
+  await cdp.eval(`document.querySelector('.nav-link[data-page="ai"]').click();
+    window.originalSourceFetch=window.fetch.bind(window);
+    window.fetch=(url,opts)=>String(url).includes('ai%2Ftask')?
+      Promise.resolve(new Response(JSON.stringify({ok:true,reply:'Synthetic answer',sources:[{module:'Stok',page:'stock',label:'AI Source Stock',farm_id:${sourceFarm},record_id:${sourceId}}]}),{headers:{'Content-Type':'application/json'}})):
+      window.originalSourceFetch(url,opts);
+    document.querySelector('#aiPromptInput').value='Stok özeti';
+    document.querySelector('#aiChatForm').requestSubmit()`);
+  check(await waitUntil('!!document.querySelector("button.ai-source-chip")'),'AI context source is a clickable record descriptor');
+  await cdp.eval('document.querySelector("button.ai-source-chip").click()');
+  check(await cdp.eval('!document.querySelector("#detailDrawer").classList.contains("hidden") && document.querySelector("#drawerBody").textContent.includes("AI Source Stock")'), 'AI source opens exact current-farm record in read-only drawer');
+  await cdp.eval(`document.querySelector('#closeDrawerBtn').click();
+    window._cinarOpenAiSource({page:'stock',module:'Stok',farm_id:${sourceFarm===1?secondId:1},record_id:${sourceId}});
+    window.fetch=window.originalSourceFetch;`);
+  check(await cdp.eval('document.querySelector("#detailDrawer").classList.contains("hidden")'), 'Other-farm AI source cannot open a record');
+
   check(pageErrors.length === 0, `Zero uncaught browser runtime errors (found: ${pageErrors.length})`);
   cdp.close();
 } finally {

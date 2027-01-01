@@ -177,6 +177,7 @@ class AiService
                 'area_dekar' => $f['area_dekar'],
             ], $fields),
             'stock' => array_map(fn($s) => [
+                'id' => $s['id'],
                 'name' => $s['name'],
                 'amount' => $s['amount'],
                 'unit' => $s['unit'],
@@ -198,16 +199,27 @@ class AiService
             return [];
         }
         $sources = [];
-        $sources[] = ['module' => 'İşletme', 'label' => (string)($ctx['farm_name'] ?? "İşletme #{$farmId}")];
-        $sources[] = ['module' => 'Hayvanlar', 'label' => ($ctx['animal_count'] ?? 0) . ' aktif kayıt'];
-        $sources[] = ['module' => 'Araziler', 'label' => count($ctx['fields'] ?? []) . ' parsel/tarla'];
-        $sources[] = ['module' => 'Stok', 'label' => count($ctx['stock'] ?? []) . ' kalem'];
+        $add = function (string $module, string $page, string $label, ?int $id = null) use (&$sources, $farmId): void {
+            $item = ['module'=>$module, 'page'=>$page, 'label'=>$label, 'farm_id'=>$farmId];
+            if ($id !== null && $id > 0) $item['record_id'] = $id;
+            $sources[] = $item;
+        };
+        $add('İşletme','farms',(string)($ctx['farm_name'] ?? "İşletme #{$farmId}"),$farmId);
+        $add('Hayvanlar','animals',($ctx['animal_count'] ?? 0) . ' aktif kayıt');
+        $add('Araziler','fields',count($ctx['fields'] ?? []) . ' parsel/tarla');
+        $add('Stok','stock',count($ctx['stock'] ?? []) . ' kalem');
         $fin = $ctx['finance_summary'] ?? [];
-        $sources[] = [
-            'module' => 'Finans',
-            'label' => 'Gelir ' . number_format((float)($fin['total_income'] ?? 0), 0, ',', '.') . ' ₺ / Gider ' . number_format((float)($fin['total_expense'] ?? 0), 0, ',', '.') . ' ₺',
-        ];
-        $sources[] = ['module' => 'Görevler', 'label' => ($ctx['pending_tasks'] ?? 0) . ' bekleyen görev'];
+        $add('Finans','finance','Gelir ' . number_format((float)($fin['total_income'] ?? 0), 0, ',', '.') . ' ₺ / Gider ' . number_format((float)($fin['total_expense'] ?? 0), 0, ',', '.') . ' ₺');
+        $add('Görevler','tasks',($ctx['pending_tasks'] ?? 0) . ' bekleyen görev');
+        // These are examples of records actually present in the provided context,
+        // not invented model citations. Aggregate-only inputs remain aggregate links.
+        foreach (['animals_sample'=>['Hayvanlar','animals'], 'barns'=>['Ahırlar','barns'],
+                  'fields'=>['Araziler','fields'], 'stock'=>['Stok','stock']] as $key=>[$module,$page]) {
+            foreach (array_slice($ctx[$key] ?? [], 0, 5) as $record) {
+                $id = (int)($record['id'] ?? 0);
+                if ($id > 0) $add($module,$page,(string)($record['name'] ?? "#{$id}"),$id);
+            }
+        }
         return $sources;
     }
 

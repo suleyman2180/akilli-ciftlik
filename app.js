@@ -935,7 +935,10 @@
     $('#refreshWeatherBtn').onclick = loadWeather;
 
     $('#offlineQueueBtn').onclick = async () => {
+      const sessionUser = api.getUserId();
       const list = await api.queueList();
+      const legacy = await api.legacyQueueList().catch(() => []);
+      if (!sessionUser || sessionUser !== api.getUserId() || !state) return;
       ui.openDrawer({
         kicker: 'ÇEVRİMDIŞI SENKRONİZASYON',
         title: `Bekleyen İşlemler (${list.length})`,
@@ -946,14 +949,33 @@
           ${list.length ? list.map(item => `
             <div class="kv-item" style="margin-bottom:10px">
               <strong>${ui.esc(item.label || item.route)} (${ui.esc(item.method)})</strong>
-              <small>${ui.esc(state.farms.find(f => Number(f.id) === item.farm_id)?.name || "İşletme #" + item.farm_id)} · ${ui.esc(item.created_at)} · Durum: ${ui.esc(item.error || item.status)}</small>
+              <small>${ui.esc(state.farms.find(f => Number(f.id) === item.farm_id)?.name || "İşletme #" + item.farm_id)} · ${ui.esc(item.created_at)} · Durum: ${ui.esc(item.error || (item.status === 'recovery_waiting' ? 'Kurtarıldı: Tekil gönderim onayı bekliyor' : item.status))}</small>
               <div class="row-actions" style="margin-top:8px">
                 <button type="button" class="btn-xs" onclick="window._cinarQueueSend(${item.id})">Gönder</button>
                 <button type="button" class="btn-xs danger" onclick="window._cinarQueueDiscard(${item.id})">Vazgeç</button>
               </div>
             </div>`).join('') : '<p style="color:var(--muted)">Bekleyen çevrimdışı işlem yok.</p>'}
+          ${legacy.length ? `<h4 style="margin-top:18px">Sahibi bilinmeyen eski işlemler (${legacy.length})</h4>
+            <p>Bu kayıtlar otomatik gönderilmez. İşletme ve işlem anahtarı doğrulanamayan kayıtlar korunur.</p>
+            ${legacy.map(item => `<div class="kv-item" style="margin-bottom:10px">
+              <strong>${ui.esc(item.route)} · Kayıt #${ui.esc(item.id)}</strong>
+              <small>İşletme #${ui.esc(item.farm_id ?? 'bilinmiyor')} · ${ui.esc(item.created_at)}</small>
+              ${item.recoverable ? `<button type="button" class="btn-xs legacy-claim" data-id="${ui.esc(item.id)}" data-farm="${ui.esc(item.farm_id)}">İşletmeme Al</button>` : '<small>Güvenli kurtarma için manuel inceleme gerekli.</small>'}
+            </div>`).join('')}` : ''}
         `,
         onMount: (drawer) => {
+          drawer.querySelectorAll('.legacy-claim').forEach(button => {
+            button.onclick = () => ui.confirmAction({
+              title: 'Eski işlemi kurtar',
+              message: `Kayıt #${ui.esc(button.dataset.id)}, işletme #${ui.esc(button.dataset.farm)} için hesabınıza alınacak. Yalnızca kendi işleminiz olduğunu biliyorsanız onaylayın. Henüz gönderilmeyecek.`,
+              okLabel: 'Kurtar',
+              onConfirm: async () => {
+                await api.claimLegacyQueue(Number(button.dataset.id), Number(button.dataset.farm));
+                ui.toast('İşlem kurtarıldı; tekil Gönder düğmesiyle onaylayabilirsiniz.');
+                ui.closeDrawer();
+              }
+            });
+          });
           drawer.querySelector('#syncNowBtn').onclick = async () => {
             const r = await api.syncQueue();
             ui.toast(`${r.synced} işlem gönderildi, ${r.failed} başarısız.`);

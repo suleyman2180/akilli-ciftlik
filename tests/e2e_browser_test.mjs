@@ -330,6 +330,33 @@ try {
   const adminTaskCounts = await cdp.eval(`Promise.all([1,${secondId}].map(farmId=>CinarAPI.request('bootstrap',{farmId}).then(r=>r.tasks.filter(t=>t.title==='Admin işlemi').length)))`);
   check(adminTaskCounts[0] === 0 && adminTaskCounts[1] === 1, 'Admin queue survives logout and syncs to its own farm after a switch');
 
+  // Legacy recovery is a separate administrator-confirmed action. A known
+  // key represents a write that might already have reached the server.
+  await cdp.eval(`CinarAPI.request('tasks',{method:'POST',farmId:${secondId},bodyObj:{title:'Eski kurtarma testi',idempotency_key:'legacy-safe-1'}})`);
+  const legacyIds = await cdp.eval(`new Promise((resolve,reject)=>{
+    const req=indexedDB.open('CinarOfflineDB',2);
+    req.onsuccess=()=>{
+      const db=req.result, tx=db.transaction('queue','readwrite'), store=tx.objectStore('queue');
+      const good=store.add({method:'POST',route:'tasks',farm_id:${secondId},body:{title:'Eski kurtarma testi',idempotency_key:'legacy-safe-1'},created_at:'2027-01-01'});
+      const unsafe=store.add({method:'POST',route:'tasks',farm_id:${secondId},body:{title:'Anahtarsız kayıt'}});
+      tx.oncomplete=()=>{db.close();resolve([good.result,unsafe.result])};
+      tx.onerror=reject;
+    };req.onerror=reject;
+  })`);
+  const legacyPending = await cdp.eval('CinarAPI.legacyQueueList()');
+  check(legacyPending.length===2 && legacyPending.some(r=>r.id===legacyIds[0]&&r.recoverable) && legacyPending.some(r=>r.id===legacyIds[1]&&!r.recoverable) && legacyPending.every(r=>!r.body), 'Legacy queue separates recoverable metadata and unkeyed records');
+  await cdp.eval('document.querySelector("#offlineQueueBtn").click()');
+  check(await waitUntil('!!document.querySelector(".legacy-claim")'), 'Legacy recovery UI exposes explicit claim');
+  await cdp.eval('document.querySelector(".legacy-claim").click(); document.querySelector("#confirmCancelBtn").click()');
+  check(await cdp.eval('CinarAPI.legacyQueueList().then(rows=>rows.length===2)'),'Cancelling recovery preserves both old entries');
+  await cdp.eval('document.querySelector(".legacy-claim").click(); document.querySelector("#confirmOkBtn").click()');
+  check(await waitUntil('CinarAPI.queueList().then(rows=>rows.some(r=>r.status==="recovery_waiting"))'), 'Confirmed recovery adopts the old key without sending');
+  await cdp.eval('CinarAPI.syncQueue()');
+  check(await cdp.eval('CinarAPI.queueList().then(rows=>rows.some(r=>r.status==="recovery_waiting"))'), 'Recovered rows are not auto-sent by bulk sync');
+  const recovered = await cdp.eval(`CinarAPI.syncQueue(null,${legacyIds[0]})`);
+  check(recovered.synced===1 && (await cdp.eval(`CinarAPI.request('bootstrap',{farmId:${secondId}}).then(r=>r.tasks.filter(t=>t.title==='Eski kurtarma testi').length)`))===1, 'Explicit recovery replay preserves the key and creates no duplicate');
+  check((await cdp.eval('CinarAPI.legacyQueueList()')).some(r=>r.id===legacyIds[1]&&!r.recoverable), 'Unkeyed legacy entry is preserved for manual review');
+
   check(pageErrors.length === 0, `Zero uncaught browser runtime errors (found: ${pageErrors.length})`);
   cdp.close();
 } finally {

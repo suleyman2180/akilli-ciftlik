@@ -59,3 +59,6 @@ Arşiv öncelikle seçilen işletmede aranır. Kastamonu için [İl Özel İdare
 PHP CLI, Node.js 22+ ve Chromium veya Google Chrome kurulu bir Linux ortamında `bash tests/run_all.sh` komutunu çalıştırın. Betik PHP ve JavaScript sözdizimini, geçici JSON depolu API sunucusunu ve ayrı profilde başsız tarayıcıyı sınar. Tarayıcı testi dış sitelere erişimi sınırlar.
 
 SQL entegrasyonu için ayrı ve boş bir test veritabanı oluşturun. Kabukta `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS` ve `DB_NAME` değerlerini tanımlayın. Adın `ova_test_` ile başlaması gerekir. `php tests/api_integration_test.php --mysql` komutu şema güncellemelerini iki kez çalıştırıp aynı API kontrollerini uygular. Test kayıtları bu veritabanında kalır.
+
+### Eski çevrimdışı kuyruk
+Sahibi bilinmeyen eski kayıtlar çevrimiçi yöneticinin kuyruk ekranında ayrı görünür. Yalnızca kayıtlı işletme ve mevcut tekrar önleme anahtarı doğrulanabilen güvenli POST işlemleri tek tek onaylanarak kurtarılabilir; kurtarma gönderim yapmaz, ayrıca tekil Gönder gerekir. Anahtarsız, yetkisiz veya desteklenmeyen kayıtlar değiştirilmez; otomatik aktarılmaz.

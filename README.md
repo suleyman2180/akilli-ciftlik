@@ -32,7 +32,7 @@ php -S 127.0.0.1:8080 router.php
 
 [Uygulamayı açın](http://127.0.0.1:8080). Yeni kurulumda `admin` ve belirlediğiniz başlangıç parolasıyla giriş yapın. **Ayarlar → Parola Değiştir** bölümünden parolayı değiştirip `INITIAL_ADMIN_PASSWORD` değerini ortamdan kaldırın. Yeni parolalar en az 8 karakter ve en fazla 72 bayt olmalıdır.
 
-Başlangıç işletmesi **OVA Merkez Çiftliği** adını taşır. `data.json` içindeki örnekler iki sürücüde de ilk kurulumda aktarılır. Eski tarayıcıdaki `cinarFarmData` verisinin otomatik aktarımını yalnızca doğru işletmede ve admin hesabıyla başlatın.
+Başlangıç işletmesi **OVA Merkez Çiftliği** adını taşır. `data.json` içindeki örnekler iki sürücüde de ilk kurulumda aktarılır. Eski tarayıcıdaki `cinarFarmData` verisini admin hesabıyla, gösterilen işletmeyi açıkça onaylayarak aktarın. İptal edildiğinde kaynak veri korunur; aynı paket aynı işletmeye ikinci kez gönderildiğinde yeni kayıt oluşturulmaz. JSON ve SQL aynı normalizasyonu, işletme ilişkilerini ve atomik yazma yolunu kullanır.
 
 PHP yerleşik sunucusunu yerel geliştirme için kullanın. Üretimde HTTPS etkinleştirin. Web sunucusunda `.env`, `.git`, `storage/`, `config/`, `database/`, `tests/` ve `data.json` için doğrudan erişimi kapatın. `uploads/` dizinine tüm doğrudan HTTP erişimini kapatın (yalnızca betikleri engellemek yeterli değildir). Dosyalar oturum ve işletme yetkisi denetleyen API üzerinden sunulur. Yeni dosyalar işletme alt dizinlerine kaydedilir; eski dosyalar mevcut belge, galeri, finans veya arazi fotoğrafı kaydıyla aynı işletmeye bağlıysa açılır. Sahipsiz eski dosyalar otomatik paylaşılmaz. Yükseltmede mevcut dosyaları koruyun, ancak `uploads/.htaccess` dosyasını yeni sürümle güncelleyin. Apache dışındaki sunucularda bu kuralları ayrıca tanımlayın.
 

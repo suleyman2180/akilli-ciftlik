@@ -357,6 +357,22 @@ try {
   check(recovered.synced===1 && (await cdp.eval(`CinarAPI.request('bootstrap',{farmId:${secondId}}).then(r=>r.tasks.filter(t=>t.title==='Eski kurtarma testi').length)`))===1, 'Explicit recovery replay preserves the key and creates no duplicate');
   check((await cdp.eval('CinarAPI.legacyQueueList()')).some(r=>r.id===legacyIds[1]&&!r.recoverable), 'Unkeyed legacy entry is preserved for manual review');
 
+  // LocalStorage migration must not choose the active farm silently.
+  await cdp.eval(`localStorage.setItem('cinarFarmData',JSON.stringify({reminders:[{title:'Browser Legacy Import',date:'2027-01-05'}]}));localStorage.removeItem('cinarLegacyMigrated')`);
+  await logout();
+  check(await login('admin',adminPass), 'Admin logs in with old localStorage package');
+  check(await waitUntil('document.querySelector("#confirmDialog").open && document.querySelector("#confirmTitle").textContent.includes("Eski tarayıcı")'), 'Legacy import asks for selected farm confirmation');
+  const importFarm = await cdp.eval('CinarAPI.getFarmId()');
+  check(await cdp.eval(`CinarAPI.request('bootstrap',{farmId:${importFarm}}).then(r=>!r.tasks.some(t=>t.title==='Browser Legacy Import'))`), 'Legacy import does not write before confirmation');
+  await cdp.eval('document.querySelector("#confirmCancelBtn").click()');
+  check(await cdp.eval('!!localStorage.getItem("cinarFarmData") && !localStorage.getItem("cinarLegacyMigrated")'), 'Declined legacy import keeps source package');
+  await logout();
+  check(await login('admin',adminPass), 'Admin can retry cancelled legacy import');
+  check(await waitUntil('document.querySelector("#confirmDialog").open'), 'Legacy import asks again after cancellation');
+  await cdp.eval('document.querySelector("#confirmOkBtn").click()');
+  check(await waitUntil('!!localStorage.getItem("cinarLegacyMigrated")'), 'Confirmed legacy import marks success only after server writes');
+  check(await cdp.eval(`CinarAPI.request('bootstrap',{farmId:${importFarm}}).then(r=>r.tasks.filter(t=>t.title==='Browser Legacy Import').length===1)`), 'Only confirmed farm receives one imported reminder');
+
   check(pageErrors.length === 0, `Zero uncaught browser runtime errors (found: ${pageErrors.length})`);
   cdp.close();
 } finally {

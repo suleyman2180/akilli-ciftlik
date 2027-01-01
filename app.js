@@ -121,10 +121,10 @@
       return;
     }
     applyUser(sess.user);
-    if (sess.user.role === 'admin') await migrateLegacyLocalStorageIfNeeded();
     const result = await api.syncQueue();
     if (result.synced) ui.toast(result.synced + ' bekleyen işlem gönderildi.');
     await loadBootstrap();
+    if (sess.user.role === 'admin') migrateLegacyLocalStorageIfNeeded();
   }
 
   async function finishLogout() {
@@ -183,18 +183,32 @@
     }
   }
 
-  async function migrateLegacyLocalStorageIfNeeded() {
+  function migrateLegacyLocalStorageIfNeeded() {
     const raw = localStorage.getItem('cinarFarmData');
     const alreadyMigrated = localStorage.getItem('cinarLegacyMigrated');
-    if (!raw || alreadyMigrated) return;
-    try {
-      const legacy = JSON.parse(raw);
-      if (legacy && typeof legacy === 'object') {
-        await api.request('migrate-legacy', { method: 'POST', bodyObj: { legacy_data: legacy }, skipQueue: true });
+    const targetFarmId = api.getFarmId();
+    const userId = api.getUserId();
+    if (!raw || alreadyMigrated || !targetFarmId || !userId || !state) return;
+    let legacy;
+    try { legacy = JSON.parse(raw); } catch (_) { return; }
+    if (!legacy || typeof legacy !== 'object' || Array.isArray(legacy)) return;
+    const farm = state.farms?.find(f => Number(f.id) === targetFarmId);
+    if (!farm) return;
+    ui.confirmAction({
+      title: 'Eski tarayıcı verilerini aktar',
+      message: `Bu tarayıcıdaki eski kayıtlar <strong>${ui.esc(farm.name)}</strong> işletmesine aktarılacak. Bu kayıtların bu işletmeye ait olduğunu doğrulayın. Vazgeçerseniz eski veriler korunur.`,
+      okLabel: 'Bu işletmeye aktar',
+      onConfirm: async () => {
+        if (api.getUserId() !== userId || api.getFarmId() !== targetFarmId ||
+            localStorage.getItem('cinarFarmData') !== raw || localStorage.getItem('cinarLegacyMigrated')) {
+          throw new Error('Oturum veya eski veri değişti; aktarımı yeniden inceleyin.');
+        }
+        await api.request('migrate-legacy', { method: 'POST', bodyObj: { legacy_data: legacy }, farmId: targetFarmId, skipQueue: true });
         localStorage.setItem('cinarLegacyMigrated', new Date().toISOString());
-        ui.toast('Önceki tarayıcı kayıtlarınız güvenle yeni sisteme aktarıldı.');
+        ui.toast('Önceki tarayıcı kayıtlarınız seçilen işletmeye aktarıldı.');
+        await loadBootstrap();
       }
-    } catch (_) {}
+    });
   }
 
   let loadVersion = 0;

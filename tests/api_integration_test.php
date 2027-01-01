@@ -551,6 +551,52 @@ assertTrue($r['status'] === 201 && ($r['body']['is_demo'] ?? false) === true, 'I
 $r = apiReq('POST', 'user/preferences', ['theme' => 'dark', 'dashboard_layout' => ['hidden' => ['intensity'], 'span2' => ['chart_finance'], 'order' => []]]);
 assertTrue($r['status'] === 200 && ($r['body']['preferences']['theme'] ?? '') === 'dark', 'User preferences persisted');
 
+echo "6. Legacy JSON/SQL eşitliği ve işletme izolasyonu\n";
+$legacyFixture = [
+    'barns' => [['name'=>'Legacy Barn', 'capacity'=>20, 'occupied'=>1]],
+    'animals' => [['id'=>'legacy-tag-1', 'name'=>'Legacy Animal', 'type'=>'Büyükbaş', 'sex'=>'Dişi', 'barn'=>'Legacy Barn']],
+    'stock' => [['name'=>'Legacy Feed', 'amount'=>12.5, 'unit'=>'kg', 'limit'=>3]],
+    'transactions' => [['type'=>'Gider', 'category'=>'Legacy Expense', 'amount'=>78.25, 'date'=>'2026-12-01']],
+    'orders' => [['customer'=>'Synthetic Customer', 'animal'=>'Legacy Order', 'amount'=>123.5, 'status'=>'Kapora alındı']],
+    'reminders' => [['title'=>'Legacy Reminder', 'date'=>'2027-01-05']],
+];
+$beforeOne = apiReq('GET', 'bootstrap', null, [], 1)['body'];
+$beforeTwo = apiReq('GET', 'bootstrap', null, [], $farm2Id)['body'];
+$import = apiReq('POST','migrate-legacy',['legacy_data'=>$legacyFixture],[],$farm2Id);
+assertTrue($import['status'] === 200, 'Legacy package imports into selected farm');
+$two = apiReq('GET', 'bootstrap', null, [], $farm2Id)['body'];
+$barns = array_values(array_filter($two['barns'], fn($r)=>$r['name']==='Legacy Barn'));
+$animals = array_values(array_filter($two['animals'], fn($r)=>$r['tag_id']==='legacy-tag-1'));
+$stocks = array_values(array_filter($two['stock_items'], fn($r)=>$r['name']==='Legacy Feed'));
+$expenses = array_values(array_filter($two['transactions'], fn($r)=>$r['category']==='Legacy Expense'));
+$orders = array_values(array_filter($two['orders'], fn($r)=>$r['item_summary']==='Legacy Order'));
+$reminders = array_values(array_filter($two['tasks'], fn($r)=>$r['title']==='Legacy Reminder'));
+assertTrue(count($barns)===1 && count($animals)===1 && (int)($animals[0]['barn_id']??0)===(int)($barns[0]['id']??-1), 'Legacy animal is linked to the correct new barn');
+assertTrue(count($stocks)===1 && (float)($stocks[0]['amount']??0)===12.5 && in_array((int)($stocks[0]['warehouse_id']??0),array_map('intval',array_column($two['warehouses'],'id')),true), 'Legacy stock is attached to a warehouse in the selected farm');
+assertTrue(count($expenses)===1 && (float)($expenses[0]['amount']??0)===78.25, 'Legacy finance amount preserved');
+assertTrue(count($orders)===1 && (float)($orders[0]['amount']??0)===123.5 && $orders[0]['status']==='Hazırlanıyor', 'Legacy order preserved');
+assertTrue(count($reminders)===1 && $reminders[0]['due_date']==='2027-01-05', 'Legacy reminder preserved');
+$retryLegacy = apiReq('POST','migrate-legacy',['legacy_data'=>$legacyFixture],[],$farm2Id);
+assertTrue($retryLegacy['status']===200 && !empty($retryLegacy['body']['deduplicated']), 'Exact legacy package retry deduplicates');
+$again = apiReq('GET', 'bootstrap',null,[],$farm2Id)['body'];
+$one = apiReq('GET', 'bootstrap',null,[],1)['body'];
+foreach (['barns','animals','stock_items','transactions','orders','tasks'] as $section) {
+    assertTrue(count($again[$section])===count($two[$section]), "Legacy retry preserves $section counts");
+    assertTrue(count($one[$section])===count($beforeOne[$section]), "Legacy import leaves other farm $section unchanged");
+}
+$bad = $legacyFixture;
+$bad['barns'][0]['name']='Invalid import should not persist';
+$bad['transactions'][0]['date']='2026-02-31';
+assertTrue(apiReq('POST','migrate-legacy',['legacy_data'=>$bad],[],$farm2Id)['status']===400, 'Invalid legacy date rejects the entire package');
+$badLength = $legacyFixture;
+$badLength['stock'][0]['name']=str_repeat('x',181);
+assertTrue(apiReq('POST','migrate-legacy',['legacy_data'=>$badLength],[],$farm2Id)['status']===400, 'Oversized legacy field rejected in both drivers');
+$badDate = $legacyFixture;
+$badDate['transactions'][0]['date']='';
+assertTrue(apiReq('POST','migrate-legacy',['legacy_data'=>$badDate],[],$farm2Id)['status']===400, 'Empty required transaction date rejected in both drivers');
+$afterBad = apiReq('GET', 'bootstrap',null,[],$farm2Id)['body'];
+assertTrue(count($afterBad['barns'])===count($again['barns']), 'Invalid legacy package makes no partial writes');
+
 $backup = apiReq('GET', 'backups/export');
 assertTrue($backup['status'] === 200 && !isset($backup['body']['tables']['users']) && empty($backup['body']['tables']['iot_devices'][0]['token_hash']), 'Backup excludes accounts and device credentials');
 $r = apiReq('POST', 'backups/restore', $backup['body']);

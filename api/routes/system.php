@@ -288,39 +288,14 @@ if ($route === 'migrate-legacy' && $method === 'POST') {
     if (!is_array($legacy)) {
         Security::errorResponse('Geçersiz legacy veri paketi.');
     }
-    foreach (($legacy['animals'] ?? []) as $animal) {
-        Security::assertUploadAccess($db, (string)($animal['photo'] ?? ''), $farmId);
+    try {
+        $result = $db->importLegacy($legacy, $farmId, (int)$currentUser['id']);
+    } catch (InvalidArgumentException $e) {
+        Security::errorResponse($e->getMessage(), 400);
+    } catch (Throwable $e) {
+        Security::errorResponse('Aktarım tamamlanamadı; hiçbir değişiklik kaydedilmedi.', 500);
     }
-    if ($db->getDriver() === 'json') {
-        $db->mutateJsonStore(fn(&$store) => $db->seedFromLegacyArray($store, $legacy, $farmId));
-    } else {
-        // MySQL modunda güvenli tekil aktarım
-        foreach (($legacy['barns'] ?? []) as $bn) {
-            $name = (string)($bn['name'] ?? '');
-            if ($name && !$db->all('barns', ['farm_id' => $farmId, 'name' => $name])) {
-                $db->insert('barns', ['farm_id' => $farmId, 'name' => $name, 'capacity' => (int)($bn['capacity'] ?? 0), 'occupied' => (int)($bn['occupied'] ?? 0)]);
-            }
-        }
-        foreach (($legacy['animals'] ?? []) as $a) {
-            $tag = (string)($a['id'] ?? '');
-            if ($tag && !$db->all('animals', ['farm_id' => $farmId, 'tag_id' => $tag])) {
-                $db->insert('animals', [
-                    'farm_id' => $farmId,
-                    'tag_id' => $tag,
-                    'name' => trim((string)($a['name'] ?? '')) ?: 'İsimsiz hayvan',
-                    'type' => (string)($a['type'] ?? 'Büyükbaş'),
-                    'breed' => (string)($a['breed'] ?? ''),
-                    'sex' => (string)($a['sex'] ?? 'Dişi'),
-                    'age' => (string)($a['age'] ?? ''),
-                    'barn_name' => (string)($a['barn'] ?? ''),
-                    'photo' => (string)($a['photo'] ?? ''),
-                    'status' => 'aktif',
-                ]);
-            }
-        }
-    }
-    $db->audit($farmId, (int)$currentUser['id'], 'migrate_legacy', 'farms', $farmId);
-    Security::jsonResponse(['ok' => true, 'message' => 'Mevcut tarayıcı verileri güvenle aktarıldı.']);
+    Security::jsonResponse(['ok'=>true, 'message'=>'Mevcut tarayıcı verileri güvenle aktarıldı.'] + $result);
 }
 
 // --- İŞLEM GEÇMİŞİ (AUDIT LOGS) ---

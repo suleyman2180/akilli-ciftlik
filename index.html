@@ -178,11 +178,12 @@
 
       <div class="dashboard-toolbar" id="dashboardToolbar">
         <div class="dt-group" role="group" aria-label="Dönem filtresi">
-          <span class="dt-label">Dönem:</span>
+          <span class="dt-label">Finans dönemi:</span>
           <button type="button" class="dt-chip" data-period="7d">7 Gün</button>
           <button type="button" class="dt-chip active" data-period="30d">30 Gün</button>
           <button type="button" class="dt-chip" data-period="90d">90 Gün</button>
           <button type="button" class="dt-chip" data-period="all">Tümü</button>
+          <button type="button" class="dt-chip" data-period="custom">Tarih aralığı</button>
           <span class="dt-delta" id="dashboardPeriodComparison">Önceki dönemle karşılaştırılıyor</span>
         </div>
         <div class="dt-group">
@@ -323,7 +324,7 @@
       </div>
 
       <div class="dashboard-grid" id="dashboardChartsGrid">
-        <article class="panel chart-panel" data-widget-id="chart_finance"><div class="panel-head"><div><span class="section-kicker">FİNANSAL ANALİZ</span><h3>Gelir ve gider dengesi</h3><p>Aylık finansal hareketler (tıklayarak detaya geçin)</p></div><span class="legend"><i></i> Gelir <i class="legend-exp"></i> Gider</span></div><div class="chart-wrap"><canvas id="financeChart"></canvas></div></article>
+        <article class="panel chart-panel" data-widget-id="chart_finance"><div class="panel-head"><div><span class="section-kicker">FİNANSAL ANALİZ</span><h3>Gelir ve gider dengesi</h3><p id="financeChartPeriodLabel">Aylık finansal hareketler</p></div><span class="legend"><i></i> Gelir <i class="legend-exp"></i> Gider</span></div><div class="chart-wrap"><canvas id="financeChart"></canvas></div></article>
         <article class="panel" data-widget-id="chart_animals"><div class="panel-head"><div><span class="section-kicker">HAYVAN DAĞILIMI</span><h3>Türlere göre dağılım</h3><p>Kayıtlı hayvanların özeti</p></div><button type="button" class="more-btn" data-go="animals">Tümü</button></div><div class="donut-wrap"><canvas id="animalChart"></canvas><div class="donut-center"><b id="donutTotal">0</b><small>Hayvan</small></div></div><div class="chart-legend" id="animalLegend"></div></article>
         <article class="panel" data-widget-id="panel_stock"><div class="panel-head"><div><span class="section-kicker">STOK TAKİBİ</span><h3>Stok seviyeleri</h3><p>Tanımlı ürünlerin miktarları</p></div><a href="#stock" data-page="stock" class="text-link">Tümünü gör</a></div><div class="stock-list" id="stockList"></div></article>
         <article class="panel" data-widget-id="panel_weather"><div class="panel-head"><div><span class="section-kicker">HAVA DURUMU &amp; UYARILAR</span><h3>Hava tahmini</h3><p id="weatherLocLabel">İşletme konumu</p></div><button type="button" class="more-btn" id="refreshWeatherBtn">Yenile</button></div><div id="weatherWidget" class="weather-widget"></div></article>
@@ -435,6 +436,7 @@
 <script src="assets/js/parcel.js?v=ova3"></script>
 <script src="assets/js/modules.js?v=ova3"></script>
 <script src="assets/js/agenda.js?v=ova3"></script>
+<script src="assets/js/finance-period.js?v=ova3"></script>
 <script src="app.js?v=ova3"></script>
 </body>
 </html>

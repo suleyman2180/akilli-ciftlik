@@ -52,7 +52,7 @@ class Security
         }
     }
 
-    public static function handleUpload(array $file, array $config, string $kind = 'image'): array
+    public static function handleUpload(array $file, array $config, string $kind, int $farmId): array
     {
         if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
             self::errorResponse('Dosya yüklenemedi (hata kodu: ' . ($file['error'] ?? -1) . ')', 400);
@@ -81,7 +81,7 @@ class Security
             'text/plain' => 'txt',
         ];
         $ext = $extMap[$mime] ?? 'bin';
-        $subDir = $kind === 'doc' ? 'docs' : 'images';
+        $subDir = 'farm-' . $farmId . '/' . ($kind === 'doc' ? 'docs' : 'images');
         $targetDir = rtrim($config['upload_dir'], '/') . '/' . $subDir;
         if (!is_dir($targetDir)) {
             mkdir($targetDir, 0775, true);
@@ -100,6 +100,58 @@ class Security
             'size' => (int)$file['size'],
             'original_name' => basename((string)($file['name'] ?? $safeName)),
         ];
+    }
+
+    /**
+     * New upload paths carry an immutable farm prefix; pre-upgrade paths may
+     * only be served when the farm already owns an existing record referencing them.
+     */
+    public static function assertUploadAccess(Database $db, string $path, int $farmId): void
+    {
+        if (!str_starts_with($path, 'uploads/')) return;
+        if (preg_match('#^uploads/farm-([1-9][0-9]*)/(?:docs|images)/[a-f0-9]{32}\.(?:pdf|txt|jpg|png|webp|gif)$#D', $path, $m)) {
+            if ((int)$m[1] === $farmId) return;
+            self::errorResponse('Dosya bu işletmeye ait değil.', 403);
+        }
+        if (!preg_match('#^uploads/(?:docs|images)/[a-f0-9]{32}\.(?:pdf|txt|jpg|png|webp|gif)$#D', $path)) {
+            self::errorResponse('Geçersiz özel dosya yolu.', 404);
+        }
+        foreach (['farm_documents' => 'file_path', 'farm_photos' => 'file_path', 'finance_transactions' => 'document_path', 'animals' => 'photo', 'barns' => 'photo_url', 'equipment' => 'photo_url'] as $table => $column) {
+            foreach ($db->all($table, ['farm_id' => $farmId]) as $row) {
+                if (($row[$column] ?? '') === $path) return;
+            }
+        }
+        if (($db->find('farms', $farmId)['logo_url'] ?? '') === $path) return;
+        foreach ($db->all('fields', ['farm_id' => $farmId]) as $field) {
+            $photos = $field['photos'] ?? [];
+            if (is_string($photos)) $photos = json_decode($photos, true) ?: [];
+            if (is_array($photos) && in_array($path, $photos, true)) return;
+        }
+        self::errorResponse('Dosya bulunamadı veya bu işletmeye ait değil.', 404);
+    }
+
+    public static function serveUpload(Database $db, array $config, string $path, int $farmId): never
+    {
+        self::assertUploadAccess($db, $path, $farmId);
+        $root = realpath($config['upload_dir']);
+        $expected = $root === false ? false : $root . DIRECTORY_SEPARATOR . substr($path, strlen('uploads/'));
+        $file = $expected === false ? false : realpath($expected);
+        // Refuse aliases, even when the symlink target stays inside uploads.
+        if ($file === false || $file !== $expected || !str_starts_with($file, $root . DIRECTORY_SEPARATOR) || !is_file($file) || !is_readable($file)) {
+            self::errorResponse('Dosya bulunamadı.', 404);
+        }
+        $mime = (new finfo(FILEINFO_MIME_TYPE))->file($file);
+        $allowed = array_merge($config['security']['allowed_doc_mimes'], $config['security']['allowed_image_mimes']);
+        if (!in_array($mime, $allowed, true)) self::errorResponse('Dosya türü desteklenmiyor.', 404);
+        header('Content-Type: ' . $mime);
+        header('Content-Disposition: ' . (str_starts_with($mime, 'image/') ? 'inline' : 'attachment') . '; filename="' . basename($file) . '"');
+        header('Cache-Control: private, no-store');
+        header('X-Content-Type-Options: nosniff');
+        header('Referrer-Policy: no-referrer');
+        header('Content-Length: ' . filesize($file));
+        session_write_close();
+        readfile($file);
+        exit;
     }
 
     /**

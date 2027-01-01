@@ -165,6 +165,8 @@ assertTrue(rawGet('/storage/db.json') === 403, 'router.php blocks /storage/');
 assertTrue(rawGet('/config/config.php') === 403, 'router.php blocks /config/');
 assertTrue(rawGet('/data.json') === 403, 'router.php blocks /data.json');
 assertTrue(rawGet('/HANDOFF.md') === 403, 'router.php blocks .md files');
+assertTrue(rawGet('/uploads/docs/private.pdf') === 403, 'router blocks direct private document URLs');
+assertTrue(rawGet('/uploads/images/private.png') === 403, 'router blocks direct private image URLs');
 assertTrue(rawGet('/uploads/shell.php') === 403, 'router.php blocks PHP execution under /uploads/');
 
 $r = apiReq('GET', 'bootstrap');
@@ -222,11 +224,99 @@ assertTrue($r['status'] === 400, 'Nonexistent farm assignment rejected');
 $r = apiReq('PATCH', "users/$managerId", ['allowed_farm_ids' => [1, 'invalid']]);
 assertTrue($r['status'] === 400, 'Partially malformed assignment rejected');
 
+// A synthetic document is uploaded to the second farm, not the default farm.
+$fixture = $tmpBase . '/receipt.pdf';
+file_put_contents($fixture, "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n");
+$ch = curl_init($baseUrl . '/api/index.php?route=upload&farm_id=' . $farm2Id);
+curl_setopt_array($ch, [
+    CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_COOKIEFILE => $cookieFile,
+    CURLOPT_HTTPHEADER => ['X-CSRF-Token: ' . $csrfToken],
+    CURLOPT_POSTFIELDS => ['kind' => 'doc', 'file' => new CURLFile($fixture, 'application/pdf', 'receipt.pdf')],
+]);
+$uploadBody = json_decode((string)curl_exec($ch), true);
+$uploadStatus = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+curl_close($ch);
+$privatePath = (string)($uploadBody['file']['path'] ?? '');
+assertTrue($uploadStatus === 201 && $privatePath !== '', 'Private document upload succeeds');
+$downloadRoute = 'files/' . substr($privatePath, strlen('uploads/'));
+$r = apiReq('POST', "farms/$farm2Id/documents", ['title' => 'Receipt', 'file_path' => $privatePath], [], $farm2Id);
+assertTrue($r['status'] === 201, 'Owner farm can attach uploaded document');
+$r = apiReq('GET', $downloadRoute, null, [], $farm2Id);
+assertTrue($r['status'] === 200 && ($r['body']['raw'] ?? '') === file_get_contents($fixture), 'Owner farm downloads original private bytes');
+assertTrue(rawGet('/api/index.php?route=' . urlencode($downloadRoute) . '&farm_id=' . $farm2Id) === 401, 'Anonymous private download rejected');
+assertTrue(rawGet('/' . $privatePath) === 403, 'Direct upload URL rejected');
+$ch = curl_init($baseUrl . '/api/index.php?route=' . urlencode($downloadRoute) . '&farm_id=' . $farm2Id);
+curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_COOKIEFILE => $cookieFile]);
+$downloadHeaders = (string)curl_exec($ch);
+assertTrue((bool)preg_match('/^Cache-Control:.*no-store/im', $downloadHeaders), 'Private download cannot be cached');
+assertTrue((bool)preg_match('/^Content-Disposition: attachment/im', $downloadHeaders), 'Document is downloaded as an attachment');
+curl_close($ch);
+// Seed pre-upgrade metadata directly: this simulates an existing private upload.
+$legacyName = str_repeat('a', 32) . '.pdf';
+$legacyPath = 'uploads/docs/' . $legacyName;
+mkdir($uploadDir . '/docs', 0775, true);
+copy($fixture, $uploadDir . '/docs/' . $legacyName);
+if ($env['DB_DRIVER'] === 'mysql') {
+    $pdo->prepare('INSERT INTO farm_documents (farm_id, title, doc_type, file_path) VALUES (?, ?, ?, ?)')
+        ->execute([$farm2Id, 'Legacy receipt', 'Tapu', $legacyPath]);
+} else {
+    $dbFile = $storageDir . '/db.json';
+    $legacyStore = json_decode(file_get_contents($dbFile), true, 512, JSON_THROW_ON_ERROR);
+    $legacyId = ++$legacyStore['_meta']['auto_ids']['farm_documents'];
+    $legacyStore['farm_documents'][] = ['id' => $legacyId, 'farm_id' => $farm2Id, 'title' => 'Legacy receipt', 'doc_type' => 'Tapu', 'file_path' => $legacyPath];
+    file_put_contents($dbFile, json_encode($legacyStore, JSON_UNESCAPED_UNICODE), LOCK_EX);
+}
+$legacyRoute = 'files/docs/' . $legacyName;
+$r = apiReq('GET', $legacyRoute, null, [], $farm2Id);
+assertTrue($r['status'] === 200 && ($r['body']['raw'] ?? '') === file_get_contents($fixture), 'Owner retains access to a legacy linked upload');
+assertTrue(rawGet('/' . $legacyPath) === 403, 'Legacy upload cannot be fetched directly');
+// A farm logo from the old layout must remain readable only by its owner.
+$legacyLogo = 'uploads/images/' . str_repeat('b', 32) . '.png';
+mkdir($uploadDir . '/images', 0775, true);
+$png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR6kAAAAASUVORK5CYII=');
+file_put_contents($uploadDir . '/' . substr($legacyLogo, 8), $png);
+if ($env['DB_DRIVER'] === 'mysql') {
+    $pdo->prepare('UPDATE farms SET logo_url=? WHERE id=?')->execute([$legacyLogo, $farm2Id]);
+} else {
+    $dbFile = $storageDir . '/db.json';
+    $legacyStore = json_decode(file_get_contents($dbFile), true, 512, JSON_THROW_ON_ERROR);
+    foreach ($legacyStore['farms'] as &$farmRow) if ((int)$farmRow['id'] === (int)$farm2Id) $farmRow['logo_url'] = $legacyLogo;
+    unset($farmRow);
+    file_put_contents($dbFile, json_encode($legacyStore, JSON_UNESCAPED_UNICODE), LOCK_EX);
+}
+$logoRoute = 'files/' . substr($legacyLogo, 8);
+$r = apiReq('GET', $logoRoute, null, [], $farm2Id);
+assertTrue($r['status'] === 200 && ($r['body']['raw'] ?? '') === $png, 'Legacy farm logo remains readable for its owner');
+assertTrue(rawGet('/' . $legacyLogo) === 403, 'Direct legacy logo URL denied');
+// Even a path whose prefix belongs to another farm must not be followed through a symlink.
+$aliasDir = $uploadDir . '/farm-1/docs';
+mkdir($aliasDir, 0775, true);
+$aliasName = str_repeat('c', 32) . '.pdf';
+assertTrue(symlink($uploadDir . '/' . substr($privatePath, 8), $aliasDir . '/' . $aliasName), 'Create synthetic cross-farm symlink');
+assertTrue(apiReq('GET', 'files/farm-1/docs/' . $aliasName, null, [], 1)['status'] === 404, 'Symlink alias cannot read another farm upload');
+$r = apiReq('GET', 'files/../config/config.php', null, [], $farm2Id);
+assertTrue($r['status'] === 404, 'Download route rejects traversal');
+
+
 // Manager olarak giriş yap ve farm 2 erişim engelini doğrula
 apiReq('POST', 'auth/logout');
 $r = apiReq('POST', 'auth/login', ['username' => 'mgr1', 'password' => 'ManagerPass123!']);
 assertTrue($r['status'] === 200, 'Manager login succeeds');
 $csrfToken = (string)($r['body']['csrf_token'] ?? $csrfToken);
+$r = apiReq('GET', $downloadRoute, null, [], 1);
+assertTrue(in_array($r['status'], [403, 404], true), 'Other farm cannot download private document');
+$r = apiReq('POST', 'farms/1/documents', ['title' => 'Forged', 'file_path' => $privatePath], [], 1);
+assertTrue(in_array($r['status'], [403, 404], true), 'Other farm cannot attach private document by path');
+assertTrue(apiReq('GET', $logoRoute, null, [], 1)['status'] === 404, 'Other farm cannot read legacy logo');
+assertTrue(apiReq('PATCH', 'farms/1', ['logo_url' => $legacyLogo], [], 1)['status'] === 404, 'Other farm cannot claim legacy logo');
+assertTrue(apiReq('POST', 'animals', ['tag_id' => 'Forgery', 'photo' => $legacyLogo], [], 1)['status'] === 404, 'Other farm cannot claim legacy file via animal photo');
+assertTrue(apiReq('POST', 'barns', ['name' => 'Forgery', 'photo_url' => $legacyLogo], [], 1)['status'] === 404, 'Other farm cannot claim legacy file via barn photo');
+assertTrue(apiReq('POST', 'equipment', ['name' => 'Forgery', 'photo_url' => $legacyLogo], [], 1)['status'] === 404, 'Other farm cannot claim legacy file via equipment photo');
+assertTrue(apiReq('POST', 'migrate-legacy', ['legacy_data' => ['animals' => [['id'=>'forged','photo'=>$legacyLogo]]]], [], 1)['status'] === 404, 'Other farm cannot claim legacy file via import');
+assertTrue(apiReq('GET', $legacyRoute, null, [], 1)['status'] === 404, 'Other farm cannot read legacy linked uploads');
+assertTrue(apiReq('POST', 'farms/1/documents', ['title' => 'Forged legacy', 'file_path' => $legacyPath], [], 1)['status'] === 404, 'Other farm cannot claim legacy file by path');
+
+
 
 $r = apiReq('GET', 'bootstrap', null, [], $farm2Id);
 assertTrue($r['status'] === 403, 'Manager blocked from unauthorized farm_id on bootstrap (403)');
@@ -460,6 +550,76 @@ assertTrue($r['status'] === 201 && ($r['body']['is_demo'] ?? false) === true, 'I
 
 $r = apiReq('POST', 'user/preferences', ['theme' => 'dark', 'dashboard_layout' => ['hidden' => ['intensity'], 'span2' => ['chart_finance'], 'order' => []]]);
 assertTrue($r['status'] === 200 && ($r['body']['preferences']['theme'] ?? '') === 'dark', 'User preferences persisted');
+
+echo "6. Legacy JSON/SQL eşitliği ve işletme izolasyonu\n";
+$legacyFixture = [
+    'barns' => [['name'=>'Legacy Barn', 'capacity'=>20, 'occupied'=>1]],
+    'animals' => [['id'=>'legacy-tag-1', 'name'=>'Legacy Animal', 'type'=>'Büyükbaş', 'sex'=>'Dişi', 'barn'=>'Legacy Barn']],
+    'stock' => [['name'=>'Legacy Feed', 'amount'=>12.5, 'unit'=>'kg', 'limit'=>3]],
+    'transactions' => [['type'=>'Gider', 'category'=>'Legacy Expense', 'amount'=>78.25, 'date'=>'2026-12-01']],
+    'orders' => [['customer'=>'Synthetic Customer', 'animal'=>'Legacy Order', 'amount'=>123.5, 'status'=>'Kapora alındı']],
+    'reminders' => [['title'=>'Legacy Reminder', 'date'=>'2027-01-05']],
+];
+$beforeOne = apiReq('GET', 'bootstrap', null, [], 1)['body'];
+$beforeTwo = apiReq('GET', 'bootstrap', null, [], $farm2Id)['body'];
+$import = apiReq('POST','migrate-legacy',['legacy_data'=>$legacyFixture],[],$farm2Id);
+assertTrue($import['status'] === 200, 'Legacy package imports into selected farm');
+$two = apiReq('GET', 'bootstrap', null, [], $farm2Id)['body'];
+$barns = array_values(array_filter($two['barns'], fn($r)=>$r['name']==='Legacy Barn'));
+$animals = array_values(array_filter($two['animals'], fn($r)=>$r['tag_id']==='legacy-tag-1'));
+$stocks = array_values(array_filter($two['stock_items'], fn($r)=>$r['name']==='Legacy Feed'));
+$expenses = array_values(array_filter($two['transactions'], fn($r)=>$r['category']==='Legacy Expense'));
+$orders = array_values(array_filter($two['orders'], fn($r)=>$r['item_summary']==='Legacy Order'));
+$reminders = array_values(array_filter($two['tasks'], fn($r)=>$r['title']==='Legacy Reminder'));
+assertTrue(count($barns)===1 && count($animals)===1 && (int)($animals[0]['barn_id']??0)===(int)($barns[0]['id']??-1), 'Legacy animal is linked to the correct new barn');
+assertTrue(count($stocks)===1 && (float)($stocks[0]['amount']??0)===12.5 && in_array((int)($stocks[0]['warehouse_id']??0),array_map('intval',array_column($two['warehouses'],'id')),true), 'Legacy stock is attached to a warehouse in the selected farm');
+assertTrue(count($expenses)===1 && (float)($expenses[0]['amount']??0)===78.25, 'Legacy finance amount preserved');
+assertTrue(count($orders)===1 && (float)($orders[0]['amount']??0)===123.5 && $orders[0]['status']==='Hazırlanıyor', 'Legacy order preserved');
+assertTrue(count($reminders)===1 && $reminders[0]['due_date']==='2027-01-05', 'Legacy reminder preserved');
+$retryLegacy = apiReq('POST','migrate-legacy',['legacy_data'=>$legacyFixture],[],$farm2Id);
+assertTrue($retryLegacy['status']===200 && !empty($retryLegacy['body']['deduplicated']), 'Exact legacy package retry deduplicates');
+$again = apiReq('GET', 'bootstrap',null,[],$farm2Id)['body'];
+$one = apiReq('GET', 'bootstrap',null,[],1)['body'];
+foreach (['barns','animals','stock_items','transactions','orders','tasks'] as $section) {
+    assertTrue(count($again[$section])===count($two[$section]), "Legacy retry preserves $section counts");
+    assertTrue(count($one[$section])===count($beforeOne[$section]), "Legacy import leaves other farm $section unchanged");
+}
+$bad = $legacyFixture;
+$bad['barns'][0]['name']='Invalid import should not persist';
+$bad['transactions'][0]['date']='2026-02-31';
+assertTrue(apiReq('POST','migrate-legacy',['legacy_data'=>$bad],[],$farm2Id)['status']===400, 'Invalid legacy date rejects the entire package');
+$badLength = $legacyFixture;
+$badLength['stock'][0]['name']=str_repeat('x',181);
+assertTrue(apiReq('POST','migrate-legacy',['legacy_data'=>$badLength],[],$farm2Id)['status']===400, 'Oversized legacy field rejected in both drivers');
+$badDate = $legacyFixture;
+$badDate['transactions'][0]['date']='';
+assertTrue(apiReq('POST','migrate-legacy',['legacy_data'=>$badDate],[],$farm2Id)['status']===400, 'Empty required transaction date rejected in both drivers');
+$afterBad = apiReq('GET', 'bootstrap',null,[],$farm2Id)['body'];
+assertTrue(count($afterBad['barns'])===count($again['barns']), 'Invalid legacy package makes no partial writes');
+
+// Build AI source descriptors locally from the same disposable database;
+// no live AI provider or secret is used.
+require_once $rootDir . '/api/lib/Security.php';
+require_once $rootDir . '/api/lib/Database.php';
+require_once $rootDir . '/api/lib/AiService.php';
+$sourceConfig = [
+    'root_dir'=>$rootDir,'storage_dir'=>$storageDir,'upload_dir'=>$uploadDir,'backup_dir'=>$backupDir,
+    'db'=>['driver'=>$env['DB_DRIVER'],'host'=>$env['DB_HOST']??'127.0.0.1','port'=>(int)($env['DB_PORT']??3306),'name'=>$env['DB_NAME']??'unused','user'=>$env['DB_USER']??'unused','pass'=>(string)getenv('DB_PASS'),'charset'=>'utf8mb4'],
+    'security'=>['app_secret'=>'synthetic-test-only'],
+];
+$sourceDb = new Database($sourceConfig);
+$sourceAi = new AiService($sourceDb,$sourceConfig);
+$ctxMethod = new ReflectionMethod(AiService::class,'buildFarmContext');
+$sourceMethod = new ReflectionMethod(AiService::class,'buildContextSources');
+$ctx = $ctxMethod->invoke($sourceAi,$farm2Id);
+$sources = $sourceMethod->invoke($sourceAi,$farm2Id,$ctx);
+$recordSources = array_values(array_filter($sources,fn($r)=>isset($r['record_id'])));
+$sourceStock = array_values(array_filter($recordSources,fn($r)=>($r['page']??'')==='stock' && (int)$r['record_id']===(int)$stocks[0]['id']));
+assertTrue(count($sourceStock)===1,'AI stock source points to the actual selected-farm record');
+$sourceAnimal = array_values(array_filter($recordSources,fn($r)=>($r['page']??'')==='animals' && (int)$r['record_id']===(int)$animals[0]['id']));
+assertTrue(count($sourceAnimal)===1,'AI animal source points to an actual context record');
+assertTrue(count($recordSources)>0 && count(array_filter($sources,fn($r)=>(int)($r['farm_id']??0)===$farm2Id))===count($sources),'Every AI source is scoped to the selected farm');
+assertTrue(!in_array($animalId,array_column(array_filter($recordSources,fn($r)=>($r['page']??'')==='animals'),'record_id')),'AI sources exclude animals from another farm');
 
 $backup = apiReq('GET', 'backups/export');
 assertTrue($backup['status'] === 200 && !isset($backup['body']['tables']['users']) && empty($backup['body']['tables']['iot_devices'][0]['token_hash']), 'Backup excludes accounts and device credentials');

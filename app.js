@@ -11,6 +11,9 @@
   let financeChart = null;
   let animalChart = null;
   let dashboardPeriod = localStorage.getItem('ovaDashboardPeriod') || '30d';
+  let customFinanceRange = null;
+  try { customFinanceRange = JSON.parse(localStorage.getItem('ovaFinanceCustomRange') || 'null'); } catch (_) {}
+  try { window.CinarFinancePeriod.range(dashboardPeriod, customFinanceRange); } catch (_) { dashboardPeriod = '30d'; }
   let dashboardLayout = null;
   const layoutKey = () => 'ovaDashboardLayout:' + api.getUserId();
 
@@ -121,10 +124,10 @@
       return;
     }
     applyUser(sess.user);
-    if (sess.user.role === 'admin') await migrateLegacyLocalStorageIfNeeded();
     const result = await api.syncQueue();
     if (result.synced) ui.toast(result.synced + ' bekleyen işlem gönderildi.');
     await loadBootstrap();
+    if (sess.user.role === 'admin') migrateLegacyLocalStorageIfNeeded();
   }
 
   async function finishLogout() {
@@ -183,18 +186,32 @@
     }
   }
 
-  async function migrateLegacyLocalStorageIfNeeded() {
+  function migrateLegacyLocalStorageIfNeeded() {
     const raw = localStorage.getItem('cinarFarmData');
     const alreadyMigrated = localStorage.getItem('cinarLegacyMigrated');
-    if (!raw || alreadyMigrated) return;
-    try {
-      const legacy = JSON.parse(raw);
-      if (legacy && typeof legacy === 'object') {
-        await api.request('migrate-legacy', { method: 'POST', bodyObj: { legacy_data: legacy }, skipQueue: true });
+    const targetFarmId = api.getFarmId();
+    const userId = api.getUserId();
+    if (!raw || alreadyMigrated || !targetFarmId || !userId || !state) return;
+    let legacy;
+    try { legacy = JSON.parse(raw); } catch (_) { return; }
+    if (!legacy || typeof legacy !== 'object' || Array.isArray(legacy)) return;
+    const farm = state.farms?.find(f => Number(f.id) === targetFarmId);
+    if (!farm) return;
+    ui.confirmAction({
+      title: 'Eski tarayıcı verilerini aktar',
+      message: `Bu tarayıcıdaki eski kayıtlar <strong>${ui.esc(farm.name)}</strong> işletmesine aktarılacak. Bu kayıtların bu işletmeye ait olduğunu doğrulayın. Vazgeçerseniz eski veriler korunur.`,
+      okLabel: 'Bu işletmeye aktar',
+      onConfirm: async () => {
+        if (api.getUserId() !== userId || api.getFarmId() !== targetFarmId ||
+            localStorage.getItem('cinarFarmData') !== raw || localStorage.getItem('cinarLegacyMigrated')) {
+          throw new Error('Oturum veya eski veri değişti; aktarımı yeniden inceleyin.');
+        }
+        await api.request('migrate-legacy', { method: 'POST', bodyObj: { legacy_data: legacy }, farmId: targetFarmId, skipQueue: true });
         localStorage.setItem('cinarLegacyMigrated', new Date().toISOString());
-        ui.toast('Önceki tarayıcı kayıtlarınız güvenle yeni sisteme aktarıldı.');
+        ui.toast('Önceki tarayıcı kayıtlarınız seçilen işletmeye aktarıldı.');
+        await loadBootstrap();
       }
-    } catch (_) {}
+    });
   }
 
   let loadVersion = 0;
@@ -419,52 +436,33 @@
       };
     }
 
-    const periodDaysMap = { '7d': 7, '30d': 30, '90d': 90 };
-    const periodDays = periodDaysMap[dashboardPeriod] || null;
+    const period = window.CinarFinancePeriod.range(dashboardPeriod, customFinanceRange);
+    const periodDays = period?.days || null;
+    const periodLabel = dashboardPeriod === 'custom' ? `${period.start} – ${period.end}` : `Son ${periodDays} gün`;
     document.querySelectorAll('#dashboardToolbar .dt-chip[data-period]').forEach(ch => {
       ch.classList.toggle('active', ch.dataset.period === dashboardPeriod);
+      ch.setAttribute('aria-pressed', String(ch.dataset.period === dashboardPeriod));
     });
-    const toDayStr = (d) => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
-    let periodTx = tx;
-    let prevNet = 0;
-    let hasPrev = false;
-    if (periodDays) {
-      const endD = new Date();
-      const startD = new Date(endD.getFullYear(), endD.getMonth(), endD.getDate() - (periodDays - 1));
-      const prevEndD = new Date(startD.getFullYear(), startD.getMonth(), startD.getDate() - 1);
-      const prevStartD = new Date(prevEndD.getFullYear(), prevEndD.getMonth(), prevEndD.getDate() - (periodDays - 1));
-      const startStr = toDayStr(startD);
-      const endStr = toDayStr(endD);
-      const prevStartStr = toDayStr(prevStartD);
-      const prevEndStr = toDayStr(prevEndD);
-      periodTx = tx.filter(x => {
-        const d = String(x.tx_date || '').slice(0, 10);
-        return d >= startStr && d <= endStr;
-      });
-      const prevTx = tx.filter(x => {
-        const d = String(x.tx_date || '').slice(0, 10);
-        return d >= prevStartStr && d <= prevEndStr;
-      });
-      hasPrev = prevTx.length > 0;
-      const pInc = prevTx.filter(x => x.tx_type === 'Gelir').reduce((a, b) => a + Number(b.amount || 0), 0);
-      const pExp = prevTx.filter(x => x.tx_type === 'Gider').reduce((a, b) => a + Number(b.amount || 0), 0);
-      prevNet = pInc - pExp;
-    }
-
+    const periodTx = period ? window.CinarFinancePeriod.filter(tx, period.start, period.end) : tx;
+    const prevTx = period ? window.CinarFinancePeriod.filter(tx, period.previousStart, period.previousEnd) : [];
+    const hasPrev = prevTx.length > 0;
+    const pInc = prevTx.filter(x => x.tx_type === 'Gelir').reduce((a, b) => a + Number(b.amount || 0), 0);
+    const pExp = prevTx.filter(x => x.tx_type === 'Gider').reduce((a, b) => a + Number(b.amount || 0), 0);
+    const prevNet = pInc - pExp;
     const income = periodTx.filter(x => x.tx_type === 'Gelir').reduce((a, b) => a + Number(b.amount || 0), 0);
     const expense = periodTx.filter(x => x.tx_type === 'Gider').reduce((a, b) => a + Number(b.amount || 0), 0);
     const netVal = income - expense;
     if (cmp) cmp.animateNumber($('#netBalance'), netVal, { formatter: (n) => ui.money(n) });
     else $('#netBalance').textContent = ui.money(netVal);
     if ($('#netBalancePeriodSub')) {
-      $('#netBalancePeriodSub').textContent = periodDays ? `Son ${periodDays} gün · Gelir − Gider` : 'Tüm dönemler · Gelir − Gider';
+      $('#netBalancePeriodSub').textContent = periodDays ? `${periodLabel} · Gelir − Gider` : 'Tüm dönemler · Gelir − Gider';
     }
     if ($('#dashboardPeriodComparison')) {
       const compEl = $('#dashboardPeriodComparison');
       if (!periodDays) {
         compEl.textContent = `Tüm kayıtlar (${periodTx.length} işlem)`;
       } else if (!hasPrev) {
-        compEl.textContent = `Son ${periodDays} gün: ${periodTx.length} işlem (önceki dönem kaydı yok)`;
+        compEl.textContent = `${periodLabel}: ${periodTx.length} işlem (önceki dönem kaydı yok)`;
       } else {
         const diff = netVal - prevNet;
         const pctDiff = prevNet !== 0 ? Math.round((diff / Math.abs(prevNet)) * 100) : (diff > 0 ? 100 : (diff < 0 ? -100 : 0));
@@ -610,21 +608,23 @@
     }
 
     renderHeroSatelliteMap();
-    drawCharts(animals, tx);
+    drawCharts(animals, periodTx, period);
     loadWeather();
   }
 
-  function drawCharts(animals, tx) {
-    if (!window.Chart) return;
+  function drawCharts(animals, tx, period = null) {
     const monthAbbr = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
     const now = new Date();
-    const buckets = [];
-    for (let offset = 11; offset >= 0; offset--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - offset, 1);
-      const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      const label = `${monthAbbr[d.getMonth()]} ${String(d.getFullYear()).slice(-2)}`;
-      buckets.push({ ym, label });
-    }
+    const prior = new Date(now.getFullYear(), now.getMonth()-11, 1);
+    const start = period?.start || `${prior.getFullYear()}-${String(prior.getMonth()+1).padStart(2,'0')}-01`;
+    const end = period?.end || window.CinarFinancePeriod.today();
+    const buckets = window.CinarFinancePeriod.months(start,end).map(ym => {
+      const [year, month] = ym.split('-');
+      return {ym,label:`${monthAbbr[Number(month)-1]} ${year.slice(-2)}`};
+    });
+    const caption = $('#financeChartPeriodLabel');
+    if (caption) caption.textContent = period ? `${period.start} – ${period.end} · aylık finansal hareketler` : 'Son 12 ay · aylık finansal hareketler';
+    if (!window.Chart || !$('#financeChart')) return;
     const sums = buckets.map(b => ['Gelir', 'Gider'].map(type =>
       tx.filter(t => t.tx_type === type && String(t.tx_date || '').slice(0, 7) === b.ym)
         .reduce((a, t) => a + Number(t.amount || 0), 0)
@@ -891,11 +891,27 @@
       const theme = document.body.classList.contains('dark') ? 'dark' : 'light';
       localStorage.setItem('cinarTheme', theme);
       api.request('user/preferences', { method: 'POST', bodyObj: { theme }, skipQueue: true }).catch(() => {});
-      if (state && currentPage === 'dashboard') drawCharts((state.animals || []).filter(a => (a.status || 'aktif') === 'aktif'), state.transactions || []);
+      if (state && currentPage === 'dashboard') renderDashboard();
     };
 
     document.querySelectorAll('#dashboardToolbar .dt-chip[data-period]').forEach(btn => {
       btn.onclick = () => {
+        if (btn.dataset.period === 'custom') {
+          const current = customFinanceRange || window.CinarFinancePeriod.range('30d');
+          ui.openFormDialog({
+            kicker:'FİNANS DÖNEMİ', title:'Özel tarih aralığı', submitLabel:'Uygula',
+            fieldsHtml:`<div class="form-grid-2"><div class="field"><label for="financePeriodStart">Başlangıç</label><input id="financePeriodStart" name="start" type="date" required value="${ui.esc(current.start)}"></div><div class="field"><label for="financePeriodEnd">Bitiş</label><input id="financePeriodEnd" name="end" type="date" required value="${ui.esc(current.end)}"></div></div>`,
+            onSubmit: async values => {
+              const range = window.CinarFinancePeriod.range('custom', {start:values.get('start'),end:values.get('end')});
+              customFinanceRange = {start:range.start,end:range.end};
+              dashboardPeriod = 'custom';
+              localStorage.setItem('ovaFinanceCustomRange', JSON.stringify(customFinanceRange));
+              localStorage.setItem('ovaDashboardPeriod', dashboardPeriod);
+              if (state && currentPage === 'dashboard') renderDashboard();
+            }
+          });
+          return;
+        }
         dashboardPeriod = btn.dataset.period || '30d';
         localStorage.setItem('ovaDashboardPeriod', dashboardPeriod);
         if (state && currentPage === 'dashboard') renderDashboard();
@@ -935,7 +951,10 @@
     $('#refreshWeatherBtn').onclick = loadWeather;
 
     $('#offlineQueueBtn').onclick = async () => {
+      const sessionUser = api.getUserId();
       const list = await api.queueList();
+      const legacy = await api.legacyQueueList().catch(() => []);
+      if (!sessionUser || sessionUser !== api.getUserId() || !state) return;
       ui.openDrawer({
         kicker: 'ÇEVRİMDIŞI SENKRONİZASYON',
         title: `Bekleyen İşlemler (${list.length})`,
@@ -946,14 +965,33 @@
           ${list.length ? list.map(item => `
             <div class="kv-item" style="margin-bottom:10px">
               <strong>${ui.esc(item.label || item.route)} (${ui.esc(item.method)})</strong>
-              <small>${ui.esc(state.farms.find(f => Number(f.id) === item.farm_id)?.name || "İşletme #" + item.farm_id)} · ${ui.esc(item.created_at)} · Durum: ${ui.esc(item.error || item.status)}</small>
+              <small>${ui.esc(state.farms.find(f => Number(f.id) === item.farm_id)?.name || "İşletme #" + item.farm_id)} · ${ui.esc(item.created_at)} · Durum: ${ui.esc(item.error || (item.status === 'recovery_waiting' ? 'Kurtarıldı: Tekil gönderim onayı bekliyor' : item.status))}</small>
               <div class="row-actions" style="margin-top:8px">
                 <button type="button" class="btn-xs" onclick="window._cinarQueueSend(${item.id})">Gönder</button>
                 <button type="button" class="btn-xs danger" onclick="window._cinarQueueDiscard(${item.id})">Vazgeç</button>
               </div>
             </div>`).join('') : '<p style="color:var(--muted)">Bekleyen çevrimdışı işlem yok.</p>'}
+          ${legacy.length ? `<h4 style="margin-top:18px">Sahibi bilinmeyen eski işlemler (${legacy.length})</h4>
+            <p>Bu kayıtlar otomatik gönderilmez. İşletme ve işlem anahtarı doğrulanamayan kayıtlar korunur.</p>
+            ${legacy.map(item => `<div class="kv-item" style="margin-bottom:10px">
+              <strong>${ui.esc(item.route)} · Kayıt #${ui.esc(item.id)}</strong>
+              <small>İşletme #${ui.esc(item.farm_id ?? 'bilinmiyor')} · ${ui.esc(item.created_at)}</small>
+              ${item.recoverable ? `<button type="button" class="btn-xs legacy-claim" data-id="${ui.esc(item.id)}" data-farm="${ui.esc(item.farm_id)}">İşletmeme Al</button>` : '<small>Güvenli kurtarma için manuel inceleme gerekli.</small>'}
+            </div>`).join('')}` : ''}
         `,
         onMount: (drawer) => {
+          drawer.querySelectorAll('.legacy-claim').forEach(button => {
+            button.onclick = () => ui.confirmAction({
+              title: 'Eski işlemi kurtar',
+              message: `Kayıt #${ui.esc(button.dataset.id)}, işletme #${ui.esc(button.dataset.farm)} için hesabınıza alınacak. Yalnızca kendi işleminiz olduğunu biliyorsanız onaylayın. Henüz gönderilmeyecek.`,
+              okLabel: 'Kurtar',
+              onConfirm: async () => {
+                await api.claimLegacyQueue(Number(button.dataset.id), Number(button.dataset.farm));
+                ui.toast('İşlem kurtarıldı; tekil Gönder düğmesiyle onaylayabilirsiniz.');
+                ui.closeDrawer();
+              }
+            });
+          });
           drawer.querySelector('#syncNowBtn').onclick = async () => {
             const r = await api.syncQueue();
             ui.toast(`${r.synced} işlem gönderildi, ${r.failed} başarısız.`);
@@ -991,6 +1029,36 @@
         ui.toast('Hayvan arşivlendi.');
         loadBootstrap();
       }
+    });
+  };
+
+  window._cinarOpenAiSource = (source) => {
+    const farmId = Number(source?.farm_id);
+    if (!state || !api.getUserId() || farmId !== api.getFarmId() ||
+        farmId !== Number(state.active_farm_id)) {
+      ui.toast('Kaynak için ilgili işletmenin açık olması gerekir.'); return;
+    }
+    const pages = {
+      farms:['farms', [['name','İşletme'],['city','İl'],['district','İlçe']]],
+      animals:['animals', [['name','Hayvan'],['tag_id','Küpe'],['type','Tür'],['breed','Irk'],['barn_name','Ahır']]],
+      barns:['barns', [['name','Ahır'],['capacity','Kapasite'],['occupied','Doluluk']]],
+      fields:['fields', [['name','Arazi'],['field_type','Tür'],['area_dekar','Alan (da)']]],
+      stock:['stock_items', [['name','Stok'],['amount','Miktar'],['unit','Birim'],['min_limit','Alt sınır']]],
+      finance:['transactions', []], tasks:['tasks', []],
+    };
+    const schema = Object.hasOwn(pages,source.page) ? pages[source.page] : null;
+    if (!schema) return;
+    if (!source.record_id) { navigate(source.page); return; }
+    const id = Number(source.record_id);
+    const record = (state[schema[0]] || []).find(row => Number(row.id) === id &&
+      (source.page === 'farms' ? Number(row.id) === farmId : Number(row.farm_id) === farmId));
+    if (!record || !schema[1].length) { ui.toast('Kaynak kayıt artık mevcut değil.'); return; }
+    ui.openDrawer({
+      kicker:'AI BAĞLAM KAYDI', title:`${source.module} #${id}`,
+      bodyHtml:`<p>Mevcut kayıt; AI yanıtı tarihindeki değerler değişmiş olabilir.</p>
+        ${schema[1].map(([key,label])=>`<div class="kv-item"><small>${ui.esc(label)}</small><strong>${ui.esc(record[key] ?? '—')}</strong></div>`).join('')}
+        <button type="button" id="aiSourcePageBtn" class="btn-outline">İlgili bölüme git</button>`,
+      onMount: drawer => { drawer.querySelector('#aiSourcePageBtn').onclick=()=>{ui.closeDrawer();navigate(source.page);}; }
     });
   };
 

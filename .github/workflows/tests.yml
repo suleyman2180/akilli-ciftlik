@@ -1,0 +1,63 @@
+name: OVA regression tests
+on:
+  push:
+    branches: [main, 'handoff/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  json-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify runtime
+        run: |
+          php -v
+          php -m
+          node -v
+          google-chrome --version
+      - name: JSON and actual Chromium regression tests
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+        run: timeout 300 bash tests/run_all.sh
+  sql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MARIADB_ROOT_PASSWORD: local-test-root-only
+          MARIADB_DATABASE: ova_test_ci
+          MARIADB_USER: ova_test
+          MARIADB_PASSWORD: local-test-only
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: SQL migration and API regression tests
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: ${{ job.services.mariadb.ports[3306] }}
+          DB_NAME: ova_test_ci
+          DB_USER: ova_test
+          DB_PASS: local-test-only
+        run: |
+          php -v
+          php -m
+          timeout 180 php tests/api_integration_test.php --mysql

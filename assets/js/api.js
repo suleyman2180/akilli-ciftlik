@@ -144,6 +144,80 @@ window.CinarAPI = (() => {
     } catch (_) { return []; }
   }
 
+  const recoverableRoutes = new Set(['warehouses', 'stock', 'stock-movements', 'milk-records', 'tasks']);
+
+  function isOwnerless(item) {
+    return item && (item.user_id == null || item.user_id === 0);
+  }
+
+  // Ownerless rows have no trustworthy account identity. Only a currently
+  // authenticated administrator may inspect minimal metadata and claim a row.
+  async function recoverySession() {
+    const userId = owner;
+    if (!userId || !navigator.onLine || access?.role !== 'admin') return null;
+    try {
+      const session = await request('auth/session', { skipQueue: true });
+      if (!session.authenticated || Number(session.user?.id) !== userId ||
+          owner !== userId || localStorage.getItem(ownerKey) !== String(userId) ||
+          session.user?.role !== 'admin') return null;
+      return { userId, farms: (session.user.farm_ids || []).map(Number) };
+    } catch (_) { return null; }
+  }
+
+  function canRecover(item, session) {
+    const farmId = Number(item.farm_id);
+    const key = item.body?.idempotency_key;
+    return isOwnerless(item) && Number.isSafeInteger(farmId) && farmId > 0 &&
+      session.farms.includes(farmId) && item.method === 'POST' &&
+      recoverableRoutes.has(item.route) && typeof key === 'string' &&
+      key.trim() === key && key.length > 0 && key.length <= 120 &&
+      (!item.client_tx_id || item.client_tx_id === key);
+  }
+
+  async function legacyQueueList() {
+    const session = await recoverySession();
+    if (!session) return [];
+    const db = await openIDB();
+    return new Promise((resolve, reject) => {
+      const req = db.transaction('queue', 'readonly').objectStore('queue').getAll();
+      req.onsuccess = () => {
+        if (owner !== session.userId || localStorage.getItem(ownerKey) !== String(owner)) return resolve([]);
+        resolve((req.result || []).filter(isOwnerless).map(item => ({
+          id: item.id, farm_id: Number(item.farm_id) || null,
+          route: recoverableRoutes.has(item.route) ? item.route : 'desteklenmeyen',
+          created_at: item.created_at || '', recoverable: canRecover(item, session),
+        })));
+      };
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function claimLegacyQueue(id, expectedFarmId) {
+    const session = await recoverySession();
+    if (!session) throw new Error('Kurtarma için çevrimiçi yönetici oturumu gerekir.');
+    const db = await openIDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('queue', 'readwrite');
+      const store = tx.objectStore('queue');
+      const req = store.get(id);
+      let claimed = false;
+      req.onsuccess = () => {
+        const item = req.result;
+        if (owner !== session.userId || localStorage.getItem(ownerKey) !== String(owner) ||
+            !item || !canRecover(item, session) || Number(item.farm_id) !== Number(expectedFarmId)) return;
+        store.put({ ...item, user_id: session.userId, farm_id: Number(item.farm_id),
+          status: 'recovery_waiting', error: null });
+        claimed = true;
+      };
+      tx.oncomplete = () => {
+        if (!claimed) return reject(new Error('Kayıt değişmiş, yetkisiz veya güvenle kurtarılamıyor.'));
+        updateQueueBadge();
+        resolve();
+      };
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+
   async function changeQueuedItem(id, patch) {
     const db = await openIDB();
     return new Promise((resolve, reject) => {
@@ -264,6 +338,7 @@ window.CinarAPI = (() => {
     for (const item of items) {
       if (owner !== userId || item.user_id !== owner) break;
       if (onlyId !== null && item.id !== onlyId) continue;
+      if (item.status === 'recovery_waiting' && onlyId === null) continue;
       try {
         await request(item.route, {
           method: item.method,
@@ -276,7 +351,7 @@ window.CinarAPI = (() => {
       } catch (e) {
         const isConflict = e.status === 409 || e.status === 403 || e.status === 404 || e.status === 400;
         await changeQueuedItem(item.id, {
-          status: isConflict ? 'conflict' : 'retry_pending',
+          status: item.status === 'recovery_waiting' ? 'recovery_waiting' : (isConflict ? 'conflict' : 'retry_pending'),
           retries: Number(item.retries || 0) + 1,
           error: e.message,
         });
@@ -294,9 +369,15 @@ window.CinarAPI = (() => {
     getUserId() { return owner; },
     getFarmId() { return activeFarmId; },
     request,
+    fileUrl(path, farmId = activeFarmId) {
+      if (typeof path !== 'string' || !path.startsWith('uploads/')) return path;
+      return 'api/index.php?route=' + encodeURIComponent('files/' + path.slice(8)) +
+        '&farm_id=' + encodeURIComponent(farmId);
+    },
     cacheSet,
     cacheGet,
     queueList,
+    legacyQueueList, claimLegacyQueue,
     queueDelete: id => changeQueuedItem(id),
     syncQueue,
     updateQueueBadge,

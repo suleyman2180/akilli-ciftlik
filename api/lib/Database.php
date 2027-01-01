@@ -45,7 +45,7 @@ class Database
         }
         $uploadHt = rtrim($config['upload_dir'], '/') . '/.htaccess';
         if (!is_file($uploadHt)) {
-            @file_put_contents($uploadHt, "Options -Indexes\n<FilesMatch \"\\.(?:php[0-9]?|phtml|phar|pl|py|jsp|asp|sh|cgi|html?|svg)\$\">\n    Require all denied\n</FilesMatch>\n");
+            @file_put_contents($uploadHt, "Options -Indexes\n<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n</IfModule>\n");
         }
         if (!is_dir($config['backup_dir'])) {
             mkdir($config['backup_dir'], 0775, true);
@@ -361,6 +361,144 @@ class Database
                 'created_at' => date('Y-m-d H:i:s'),
             ];
         }
+    }
+
+    /**
+     * Import the same legacy browser package through either storage driver.
+     * Normalize before starting the transaction, then translate temporary
+     * relationships to the selected farm's actual record IDs.
+     */
+    public function importLegacy(array $legacy, int $farmId, int $userId): array
+    {
+        $sections = ['barns', 'animals', 'stock', 'transactions', 'orders', 'reminders'];
+        $payload = [];
+        foreach ($sections as $section) {
+            $rows = $legacy[$section] ?? [];
+            if (!is_array($rows) || !array_is_list($rows)) throw new InvalidArgumentException('Geçersiz eski kayıt listesi: ' . $section);
+            foreach ($rows as $row) {
+                if (!is_array($row)) throw new InvalidArgumentException('Geçersiz eski kayıt: ' . $section);
+                foreach ($row as $key => $value) {
+                    if ($value !== null && !is_scalar($value)) throw new InvalidArgumentException('Geçersiz eski kayıt alanı: ' . $section);
+                    if (in_array($key, ['date','tx_date','birth_date','purchase_date','sale_date'], true) && $value !== null && $value !== '') {
+                        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', (string)$value, $date) ||
+                            !checkdate((int)$date[2], (int)$date[3], (int)$date[1])) {
+                            throw new InvalidArgumentException('Geçersiz tarih: ' . $section);
+                        }
+                    }
+                    if (in_array($key, ['amount','capacity','occupied','limit','min_limit','purchase_price','sale_price'], true)
+                        && $value !== null && $value !== '' && (!is_numeric($value) || !is_finite((float)$value))) {
+                        throw new InvalidArgumentException('Geçersiz sayı: ' . $section);
+                    }
+                }
+                if ($section === 'animals') Security::assertUploadAccess($this, (string)($row['photo'] ?? ''), $farmId);
+            }
+            $payload[$section] = $rows;
+        }
+
+        $hash = hash('sha256', json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        // Missing old tags get a stable identity rather than a new random tag on retry.
+        foreach ($payload['animals'] as $index => &$animal) {
+            if (trim((string)($animal['id'] ?? $animal['tag_id'] ?? '')) === '') {
+                $animal['id'] = 'legacy-' . substr($hash, 0, 24) . '-' . $index;
+            }
+        }
+        unset($animal);
+
+        $tables = ['barns','animals','stock_items','finance_transactions','orders','tasks'];
+        $normalized = ['_meta' => ['auto_ids' => array_fill_keys($tables, 0)]] + array_fill_keys($tables, []);
+        $this->seedFromLegacyArray($normalized, $payload, $farmId);
+        $enums = [
+            'animals' => ['sex' => ['Dişi','Erkek']],
+            'finance_transactions' => ['tx_type' => ['Gelir','Gider']],
+            'orders' => ['status' => ['Taslak','Onaylandı','Hazırlanıyor','Teslim edildi','İptal edildi']],
+            'tasks' => ['status' => ['Bekliyor','Devam ediyor','Tamamlandı']],
+        ];
+        foreach ($enums as $table => $columns) {
+            foreach ($normalized[$table] as $row) {
+                foreach ($columns as $column => $allowed) {
+                    if (!in_array($row[$column], $allowed, true)) throw new InvalidArgumentException('Geçersiz eski kayıt durumu: ' . $table);
+                }
+            }
+        }
+
+        $maxLengths = [
+            'barns' => ['name'=>160,'barn_type'=>80],
+            'animals' => ['tag_id'=>80,'name'=>140,'type'=>80,'breed'=>100,'age'=>50,'mother_tag_id'=>80,'father_tag_id'=>80,'barn_name'=>160],
+            'stock_items' => ['name'=>180,'unit'=>30],
+            'finance_transactions' => ['category'=>120,'description'=>255],
+            'orders' => ['customer_name'=>180,'item_summary'=>255],
+            'tasks' => ['title'=>200],
+        ];
+        foreach ($tables as $table) {
+            foreach ($normalized[$table] as $row) {
+                foreach (($maxLengths[$table] ?? []) as $column=>$max) {
+                    if (mb_strlen((string)($row[$column] ?? '')) > $max) throw new InvalidArgumentException('Eski kayıt alanı çok uzun: ' . $table . '/' . $column);
+                }
+                foreach (['amount','min_limit','purchase_price','sale_price'] as $column) {
+                    if (isset($row[$column]) && (!is_finite((float)$row[$column]) || abs(round((float)$row[$column],2)) >= 1e12)) {
+                        throw new InvalidArgumentException('Eski kayıt sayısı geçersiz aralıkta: ' . $table);
+                    }
+                }
+                if ($table === 'finance_transactions' && ($row['tx_date'] ?? '') === '') throw new InvalidArgumentException('Finans kaydının tarihi zorunludur.');
+                foreach (['capacity','occupied'] as $column) {
+                    if (isset($row[$column]) && ($row[$column] < 0 || $row[$column] > 2147483647)) throw new InvalidArgumentException('Ahır kapasitesi geçersiz aralıkta.');
+                }
+            }
+        }
+
+        return $this->farmWrite($farmId, function () use ($normalized, $tables, $farmId, $userId, $hash) {
+            $previous = $this->all('audit_logs', ['farm_id'=>$farmId, 'action'=>'migrate_legacy', 'entity'=>'legacy_import', 'entity_id'=>$hash]);
+            if ($previous) return ['deduplicated'=>true, 'counts'=>array_fill_keys($tables, 0)];
+            $counts = array_fill_keys($tables, 0);
+            $barnIds = [];
+            foreach ($normalized['barns'] as $row) {
+                $tmpId = $row['id'];
+                unset($row['id']);
+                $existing = null;
+                foreach ($this->all('barns',['farm_id'=>$farmId]) as $candidate) {
+                    if (mb_strtolower($candidate['name']) === mb_strtolower($row['name'])) { $existing = $candidate; break; }
+                }
+                $saved = $existing ?? $this->insert('barns',$row);
+                $barnIds[$tmpId] = (int)$saved['id'];
+                if (!$existing) $counts['barns']++;
+            }
+            $warehouse = $this->all('warehouses',['farm_id'=>$farmId],'id ASC')[0] ?? null;
+            if ($normalized['stock_items'] && !$warehouse) {
+                $warehouse = $this->insert('warehouses',['farm_id'=>$farmId,'name'=>'Ana Depo','location'=>'Merkez']);
+            }
+            foreach (array_slice($tables,1) as $table) {
+                foreach ($normalized[$table] as $row) {
+                    unset($row['id']);
+                    if ($table === 'animals') {
+                        $exists = false;
+                        foreach ($this->all('animals',['farm_id'=>$farmId]) as $candidate) {
+                            if (mb_strtolower($candidate['tag_id']) === mb_strtolower($row['tag_id'])) { $exists = true; break; }
+                        }
+                        if ($exists) continue;
+                        $row['barn_id'] = $barnIds[$row['barn_id'] ?? 0] ?? null;
+                        if (!$row['barn_id'] && $row['barn_name'] !== '') {
+                            foreach ($this->all('barns',['farm_id'=>$farmId]) as $candidate) {
+                                if (mb_strtolower($candidate['name']) === mb_strtolower($row['barn_name'])) {
+                                    $row['barn_id'] = (int)$candidate['id'];
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if ($table === 'stock_items') $row['warehouse_id'] = (int)$warehouse['id'];
+                    foreach (['amount','min_limit','purchase_price','sale_price'] as $column) {
+                        if (isset($row[$column])) $row[$column] = round((float)$row[$column],2);
+                    }
+                    foreach (['birth_date','purchase_date','sale_date'] as $column) {
+                        if (isset($row[$column]) && $row[$column] === '') $row[$column] = null;
+                    }
+                    $this->insert($table,$row);
+                    $counts[$table]++;
+                }
+            }
+            $this->audit($farmId,$userId,'migrate_legacy','legacy_import',$hash,['counts'=>$counts]);
+            return ['deduplicated'=>false, 'counts'=>$counts];
+        });
     }
 
     // Aynı işletmede stok, tank ve bağlı kayıtları tek işlemde güncelle.

@@ -111,7 +111,7 @@ window.CinarMap = (() => {
     // Ahır konumları
     (barns || []).forEach(b => {
       if (b.latitude && b.longitude) {
-        const imgHtml = b.photo_url ? `<br><img src="${window.CinarUI.esc(b.photo_url)}" style="width:140px;height:80px;object-fit:cover;border-radius:6px;margin-top:4px">` : '';
+        const imgHtml = b.photo_url ? `<br><img src="${window.CinarUI.esc(window.CinarAPI.fileUrl(b.photo_url, b.farm_id))}" style="width:140px;height:80px;object-fit:cover;border-radius:6px;margin-top:4px">` : '';
         L.circleMarker([Number(b.latitude), Number(b.longitude)], { radius: 8, color: '#e85f1c', fillColor: '#e85f1c', fillOpacity: 0.88 })
           .addTo(barnLayer)
           .bindPopup(`<b>${window.CinarUI.esc(b.name)}</b><br>${window.CinarUI.esc(b.address || '')}<br>Kapasite: ${b.occupied}/${b.capacity}${imgHtml}`);

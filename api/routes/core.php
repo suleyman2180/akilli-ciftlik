@@ -169,9 +169,12 @@ if ($route === 'farms' && $method === 'POST') {
     if ($name === '') {
         Security::errorResponse('İşletme adı zorunludur.');
     }
+    $logo = Security::sanitizeLocalOrHttpPath((string)($b['logo_url'] ?? ''), 500);
+    // A new farm has no private uploads yet. Set its logo after creating it.
+    if (str_starts_with($logo, 'uploads/')) Security::errorResponse('Özel logo için önce işletmeyi oluşturun.', 400);
     $farm = $db->insert('farms', [
         'name' => $name,
-        'logo_url' => Security::sanitizeLocalOrHttpPath((string)($b['logo_url'] ?? ''), 500),
+        'logo_url' => $logo,
         'address' => Security::cleanString($b['address'] ?? '', 500),
         'city' => Security::cleanString($b['city'] ?? '', 100),
         'district' => Security::cleanString($b['district'] ?? '', 100),
@@ -201,6 +204,7 @@ if (preg_match('#^farms/(\d+)$#', $route, $m)) {
         $upd = array_intersect_key($b, array_flip($allowed));
         if (isset($upd['logo_url'])) {
             $upd['logo_url'] = Security::sanitizeLocalOrHttpPath((string)$upd['logo_url'], 500);
+            Security::assertUploadAccess($db, $upd['logo_url'], $id);
         }
         $item = $db->update('farms', $id, $upd);
         Security::jsonResponse(['ok' => true, 'item' => $item]);
@@ -596,6 +600,8 @@ if ($route === 'barns' && $method === 'POST') {
     if ($name === '') {
         Security::errorResponse('Ahır adı zorunludur.');
     }
+    $photoUrl = Security::sanitizeLocalOrHttpPath((string)($b['photo_url'] ?? ''), 500);
+    Security::assertUploadAccess($db, $photoUrl, $farmId);
     $item = $db->insert('barns', [
         'farm_id' => $farmId,
         'name' => $name,
@@ -605,7 +611,7 @@ if ($route === 'barns' && $method === 'POST') {
         'address' => Security::cleanString($b['address'] ?? '', 255),
         'latitude' => isset($b['latitude']) && $b['latitude'] !== '' ? (float)$b['latitude'] : null,
         'longitude' => isset($b['longitude']) && $b['longitude'] !== '' ? (float)$b['longitude'] : null,
-        'photo_url' => Security::sanitizeLocalOrHttpPath((string)($b['photo_url'] ?? ''), 500),
+        'photo_url' => $photoUrl,
         'last_cleaning_date' => ($b['last_cleaning_date'] ?? null) ?: null,
         'next_cleaning_date' => ($b['next_cleaning_date'] ?? null) ?: null,
         'ventilation_status' => Security::cleanString($b['ventilation_status'] ?? 'Normal', 60),
@@ -649,6 +655,7 @@ if (preg_match('#^barns/(\d+)$#', $route, $m)) {
         }
         if (isset($upd['photo_url'])) {
             $upd['photo_url'] = Security::sanitizeLocalOrHttpPath((string)$upd['photo_url'], 500);
+            Security::assertUploadAccess($db, $upd['photo_url'], $farmId);
         }
         if (isset($upd['capacity'])) {
             $upd['capacity'] = max(0, (int)$upd['capacity']);
@@ -711,6 +718,7 @@ if ($route === 'animals' && $method === 'POST') {
         $barnName = $barn['name'];
     }
     $name = Security::cleanString($b['name'] ?? '', 140) ?: 'İsimsiz hayvan';
+    Security::assertUploadAccess($db, (string)($b['photo'] ?? ''), $farmId);
     $item = $db->insert('animals', [
         'farm_id' => $farmId,
         'tag_id' => $tagId,
@@ -859,6 +867,7 @@ if (preg_match('#^animals/(\d+)$#', $route, $m)) {
             'field_id', 'photo', 'notes',
         ];
         $upd = array_intersect_key($b, array_flip($allowed));
+        if (isset($upd['photo'])) Security::assertUploadAccess($db, (string)$upd['photo'], $farmId);
         if (isset($upd['tag_id'])) {
             $upd['tag_id'] = Security::cleanString($upd['tag_id'], 80);
             if ($upd['tag_id'] === '') {
@@ -1158,6 +1167,7 @@ if (preg_match('#^farms/(\d+)/documents$#', $route, $m)) {
         if ($title === '' || $filePath === '') {
             Security::errorResponse('Belge başlığı ve dosya yolu zorunludur.');
         }
+        Security::assertUploadAccess($db, $filePath, $fid);
         $item = $db->insert('farm_documents', [
             'farm_id' => $fid,
             'title' => $title,
@@ -1192,6 +1202,7 @@ if (preg_match('#^farms/(\d+)/photos$#', $route, $m)) {
         if ($filePath === '') {
             Security::errorResponse('Fotoğraf dosyası zorunludur.');
         }
+        Security::assertUploadAccess($db, $filePath, $fid);
         $item = $db->insert('farm_photos', [
             'farm_id' => $fid,
             'caption' => Security::cleanString($b['caption'] ?? '', 200),
@@ -1263,6 +1274,7 @@ if (preg_match('#^fields/(\d+)/photos$#', $route, $m) && $method === 'POST') {
     if (is_string($photos)) {
         $photos = json_decode($photos, true) ?: [];
     }
+    Security::assertUploadAccess($db, $photoUrl, $farmId);
     $photos[] = $photoUrl;
     $updated = $db->update('fields', $id, ['photos' => is_array($field['photos'] ?? null) ? $photos : json_encode($photos)]);
     Security::jsonResponse(['ok' => true, 'item' => $updated]);

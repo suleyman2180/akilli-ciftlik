@@ -1,6 +1,6 @@
 // OVA Akıllı Çiftlik 3.0 — Kontrollü Statik Kabuk Service Worker
 // Oturumlu / özel API yanıtlarını ASLA önbelleğe almaz; yalnızca statik kabuk dosyalarını hızlandırır.
-const SHELL_CACHE = 'ova-shell-v4';
+const SHELL_CACHE = 'ova-shell-v10';
 const SHELL_FILES = [
   './',
   './index.html',
@@ -18,14 +18,16 @@ const SHELL_FILES = [
   './assets/js/parcel.js?v=ova3',
   './assets/js/modules.js?v=ova3',
   './assets/js/agenda.js?v=ova3',
+  './assets/js/finance-period.js?v=ova3',
   './app.js?v=ova3',
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_FILES).catch(() => {}))
+    caches.open(SHELL_CACHE)
+      .then(cache => cache.addAll(SHELL_FILES))
+      .then(() => self.skipWaiting())
   );
-  self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {

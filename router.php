@@ -17,7 +17,7 @@ if (str_contains($normalized, '..') || str_contains($normalized, "\0")) {
     exit;
 }
 
-$blockedPrefixes = ['/storage', '/config', '/database', '/tests', '/docs', '/.git', '/.handoff'];
+$blockedPrefixes = ['/storage', '/config', '/database', '/tests', '/docs', '/uploads', '/.git', '/.handoff'];
 foreach ($blockedPrefixes as $prefix) {
     if ($normalized === $prefix || str_starts_with($normalized, $prefix . '/')) {
         http_response_code(403);

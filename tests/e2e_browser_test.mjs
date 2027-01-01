@@ -440,6 +440,30 @@ try {
   check(lost.queued && lost.before===450 && lost.after===450, 'Lost acknowledgement after committed deduction replays without a second debit');
   check(lost.same && lost.deductionCount===1, 'Lost acknowledgement replay reuses identical farm, body and operation key');
 
+  await cdp.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+  const tap = async selector => {
+    const point = await cdp.eval(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});el.scrollIntoView({block:'center'});const r=el.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await new Promise(r=>setTimeout(r,150));
+  };
+  await tap('.mobile-dock a[data-page="dashboard"]');
+  await tap('#customizeDashboardBtn');
+  check(await cdp.eval('document.querySelector("#appDialog").open'), 'Mobile touch opens dashboard customization');
+  const mobileOrder = await cdp.eval('[...document.querySelectorAll(".customize-row[data-cw-group=charts]")].map(r=>r.dataset.cwId)');
+  await tap('[data-cw-down="chart_finance"]');
+  const movedOrder = await cdp.eval('[...document.querySelectorAll(".customize-row[data-cw-group=charts]")].map(r=>r.dataset.cwId)');
+  check(mobileOrder.join()!==movedOrder.join(),'Mobile touch changes card order');
+  const beforeSpan = await cdp.eval('document.querySelector("[data-cw-span=chart_finance]").getAttribute("aria-pressed")');
+  await tap('[data-cw-span="chart_finance"]');
+  check(await cdp.eval(`document.querySelector("[data-cw-span=chart_finance]").getAttribute("aria-pressed")!==${JSON.stringify(beforeSpan)}`),'Mobile touch toggles card width');
+  await tap('#submitModalBtn');
+  check(await waitUntil('!document.querySelector("#appDialog").open'), 'Mobile dashboard settings save');
+  check(await cdp.eval(`[...document.querySelectorAll('[data-widget-id]')].filter(el=>${JSON.stringify(movedOrder)}.includes(el.dataset.widgetId)).map(el=>el.dataset.widgetId).join()===${JSON.stringify(movedOrder.join())}`),'Mobile dashboard reflects saved chart order');
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+
   check(pageErrors.length === 0, `Zero uncaught browser runtime errors (found: ${pageErrors.length})`);
   cdp.close();
 } finally {

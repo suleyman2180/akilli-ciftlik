@@ -11,6 +11,9 @@
   let financeChart = null;
   let animalChart = null;
   let dashboardPeriod = localStorage.getItem('ovaDashboardPeriod') || '30d';
+  let customFinanceRange = null;
+  try { customFinanceRange = JSON.parse(localStorage.getItem('ovaFinanceCustomRange') || 'null'); } catch (_) {}
+  try { window.CinarFinancePeriod.range(dashboardPeriod, customFinanceRange); } catch (_) { dashboardPeriod = '30d'; }
   let dashboardLayout = null;
   const layoutKey = () => 'ovaDashboardLayout:' + api.getUserId();
 
@@ -433,52 +436,33 @@
       };
     }
 
-    const periodDaysMap = { '7d': 7, '30d': 30, '90d': 90 };
-    const periodDays = periodDaysMap[dashboardPeriod] || null;
+    const period = window.CinarFinancePeriod.range(dashboardPeriod, customFinanceRange);
+    const periodDays = period?.days || null;
+    const periodLabel = dashboardPeriod === 'custom' ? `${period.start} – ${period.end}` : `Son ${periodDays} gün`;
     document.querySelectorAll('#dashboardToolbar .dt-chip[data-period]').forEach(ch => {
       ch.classList.toggle('active', ch.dataset.period === dashboardPeriod);
+      ch.setAttribute('aria-pressed', String(ch.dataset.period === dashboardPeriod));
     });
-    const toDayStr = (d) => [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
-    let periodTx = tx;
-    let prevNet = 0;
-    let hasPrev = false;
-    if (periodDays) {
-      const endD = new Date();
-      const startD = new Date(endD.getFullYear(), endD.getMonth(), endD.getDate() - (periodDays - 1));
-      const prevEndD = new Date(startD.getFullYear(), startD.getMonth(), startD.getDate() - 1);
-      const prevStartD = new Date(prevEndD.getFullYear(), prevEndD.getMonth(), prevEndD.getDate() - (periodDays - 1));
-      const startStr = toDayStr(startD);
-      const endStr = toDayStr(endD);
-      const prevStartStr = toDayStr(prevStartD);
-      const prevEndStr = toDayStr(prevEndD);
-      periodTx = tx.filter(x => {
-        const d = String(x.tx_date || '').slice(0, 10);
-        return d >= startStr && d <= endStr;
-      });
-      const prevTx = tx.filter(x => {
-        const d = String(x.tx_date || '').slice(0, 10);
-        return d >= prevStartStr && d <= prevEndStr;
-      });
-      hasPrev = prevTx.length > 0;
-      const pInc = prevTx.filter(x => x.tx_type === 'Gelir').reduce((a, b) => a + Number(b.amount || 0), 0);
-      const pExp = prevTx.filter(x => x.tx_type === 'Gider').reduce((a, b) => a + Number(b.amount || 0), 0);
-      prevNet = pInc - pExp;
-    }
-
+    const periodTx = period ? window.CinarFinancePeriod.filter(tx, period.start, period.end) : tx;
+    const prevTx = period ? window.CinarFinancePeriod.filter(tx, period.previousStart, period.previousEnd) : [];
+    const hasPrev = prevTx.length > 0;
+    const pInc = prevTx.filter(x => x.tx_type === 'Gelir').reduce((a, b) => a + Number(b.amount || 0), 0);
+    const pExp = prevTx.filter(x => x.tx_type === 'Gider').reduce((a, b) => a + Number(b.amount || 0), 0);
+    const prevNet = pInc - pExp;
     const income = periodTx.filter(x => x.tx_type === 'Gelir').reduce((a, b) => a + Number(b.amount || 0), 0);
     const expense = periodTx.filter(x => x.tx_type === 'Gider').reduce((a, b) => a + Number(b.amount || 0), 0);
     const netVal = income - expense;
     if (cmp) cmp.animateNumber($('#netBalance'), netVal, { formatter: (n) => ui.money(n) });
     else $('#netBalance').textContent = ui.money(netVal);
     if ($('#netBalancePeriodSub')) {
-      $('#netBalancePeriodSub').textContent = periodDays ? `Son ${periodDays} gün · Gelir − Gider` : 'Tüm dönemler · Gelir − Gider';
+      $('#netBalancePeriodSub').textContent = periodDays ? `${periodLabel} · Gelir − Gider` : 'Tüm dönemler · Gelir − Gider';
     }
     if ($('#dashboardPeriodComparison')) {
       const compEl = $('#dashboardPeriodComparison');
       if (!periodDays) {
         compEl.textContent = `Tüm kayıtlar (${periodTx.length} işlem)`;
       } else if (!hasPrev) {
-        compEl.textContent = `Son ${periodDays} gün: ${periodTx.length} işlem (önceki dönem kaydı yok)`;
+        compEl.textContent = `${periodLabel}: ${periodTx.length} işlem (önceki dönem kaydı yok)`;
       } else {
         const diff = netVal - prevNet;
         const pctDiff = prevNet !== 0 ? Math.round((diff / Math.abs(prevNet)) * 100) : (diff > 0 ? 100 : (diff < 0 ? -100 : 0));
@@ -624,21 +608,23 @@
     }
 
     renderHeroSatelliteMap();
-    drawCharts(animals, tx);
+    drawCharts(animals, periodTx, period);
     loadWeather();
   }
 
-  function drawCharts(animals, tx) {
-    if (!window.Chart) return;
+  function drawCharts(animals, tx, period = null) {
     const monthAbbr = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
     const now = new Date();
-    const buckets = [];
-    for (let offset = 11; offset >= 0; offset--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - offset, 1);
-      const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      const label = `${monthAbbr[d.getMonth()]} ${String(d.getFullYear()).slice(-2)}`;
-      buckets.push({ ym, label });
-    }
+    const prior = new Date(now.getFullYear(), now.getMonth()-11, 1);
+    const start = period?.start || `${prior.getFullYear()}-${String(prior.getMonth()+1).padStart(2,'0')}-01`;
+    const end = period?.end || window.CinarFinancePeriod.today();
+    const buckets = window.CinarFinancePeriod.months(start,end).map(ym => {
+      const [year, month] = ym.split('-');
+      return {ym,label:`${monthAbbr[Number(month)-1]} ${year.slice(-2)}`};
+    });
+    const caption = $('#financeChartPeriodLabel');
+    if (caption) caption.textContent = period ? `${period.start} – ${period.end} · aylık finansal hareketler` : 'Son 12 ay · aylık finansal hareketler';
+    if (!window.Chart || !$('#financeChart')) return;
     const sums = buckets.map(b => ['Gelir', 'Gider'].map(type =>
       tx.filter(t => t.tx_type === type && String(t.tx_date || '').slice(0, 7) === b.ym)
         .reduce((a, t) => a + Number(t.amount || 0), 0)
@@ -905,11 +891,27 @@
       const theme = document.body.classList.contains('dark') ? 'dark' : 'light';
       localStorage.setItem('cinarTheme', theme);
       api.request('user/preferences', { method: 'POST', bodyObj: { theme }, skipQueue: true }).catch(() => {});
-      if (state && currentPage === 'dashboard') drawCharts((state.animals || []).filter(a => (a.status || 'aktif') === 'aktif'), state.transactions || []);
+      if (state && currentPage === 'dashboard') renderDashboard();
     };
 
     document.querySelectorAll('#dashboardToolbar .dt-chip[data-period]').forEach(btn => {
       btn.onclick = () => {
+        if (btn.dataset.period === 'custom') {
+          const current = customFinanceRange || window.CinarFinancePeriod.range('30d');
+          ui.openFormDialog({
+            kicker:'FİNANS DÖNEMİ', title:'Özel tarih aralığı', submitLabel:'Uygula',
+            fieldsHtml:`<div class="form-grid-2"><div class="field"><label for="financePeriodStart">Başlangıç</label><input id="financePeriodStart" name="start" type="date" required value="${ui.esc(current.start)}"></div><div class="field"><label for="financePeriodEnd">Bitiş</label><input id="financePeriodEnd" name="end" type="date" required value="${ui.esc(current.end)}"></div></div>`,
+            onSubmit: async values => {
+              const range = window.CinarFinancePeriod.range('custom', {start:values.get('start'),end:values.get('end')});
+              customFinanceRange = {start:range.start,end:range.end};
+              dashboardPeriod = 'custom';
+              localStorage.setItem('ovaFinanceCustomRange', JSON.stringify(customFinanceRange));
+              localStorage.setItem('ovaDashboardPeriod', dashboardPeriod);
+              if (state && currentPage === 'dashboard') renderDashboard();
+            }
+          });
+          return;
+        }
         dashboardPeriod = btn.dataset.period || '30d';
         localStorage.setItem('ovaDashboardPeriod', dashboardPeriod);
         if (state && currentPage === 'dashboard') renderDashboard();

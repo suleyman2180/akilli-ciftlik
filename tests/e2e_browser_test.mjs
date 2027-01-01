@@ -197,6 +197,22 @@ try {
   const periodSub90 = await cdp.eval(`document.getElementById('netBalancePeriodSub').textContent`);
   check(periodSub90.includes('90 gün'), `Dashboard 90d period filter updates subtitle ("${periodSub90}")`);
 
+  // A historical custom range must keep exact inclusive dates after reload.
+  await cdp.eval(`Promise.all([
+    CinarAPI.request('finance',{method:'POST',bodyObj:{tx_type:'Gelir',category:'Period Test',amount:120,tx_date:'2024-02-28'}}),
+    CinarAPI.request('finance',{method:'POST',bodyObj:{tx_type:'Gider',category:'Period Test',amount:20,tx_date:'2024-03-01'}}),
+    CinarAPI.request('finance',{method:'POST',bodyObj:{tx_type:'Gelir',category:'Period Test',amount:999,tx_date:'2024-03-02'}})
+  ])`);
+  await cdp.eval('window.reloadFarmData()');
+  await cdp.eval('document.querySelector("[data-period=custom]").click()');
+  await cdp.eval(`document.querySelector('#financePeriodStart').value='2024-02-28';
+    document.querySelector('#financePeriodEnd').value='2024-03-01'; document.querySelector('#recordForm').requestSubmit()`);
+  await new Promise(r=>setTimeout(r,850));
+  check(await cdp.eval('document.querySelector("#netBalancePeriodSub").textContent.includes("2024-02-28") && document.querySelector("#financeChartPeriodLabel").textContent.includes("2024-03-01")'), 'Custom range updates finance card and chart range');
+  check(await cdp.eval('document.querySelector("#netBalance").textContent.includes("100") && !document.querySelector("#netBalance").textContent.includes("999")'), 'Custom range includes boundaries and excludes later income');
+  await cdp.eval('document.querySelector("[data-period=custom]").click(); document.querySelector("#cancelModal").click()');
+  check(await cdp.eval('localStorage.getItem("ovaDashboardPeriod")==="custom"'),'Cancelling custom dialog preserves chosen period');
+  await cdp.eval('document.querySelector("[data-period=90d]").click()');
   // Dashboard özelleştirme modalı & kalıcılık
   await cdp.eval(`document.getElementById('customizeDashboardBtn').click()`);
   await new Promise(r => setTimeout(r, 150));

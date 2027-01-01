@@ -165,6 +165,8 @@ assertTrue(rawGet('/storage/db.json') === 403, 'router.php blocks /storage/');
 assertTrue(rawGet('/config/config.php') === 403, 'router.php blocks /config/');
 assertTrue(rawGet('/data.json') === 403, 'router.php blocks /data.json');
 assertTrue(rawGet('/HANDOFF.md') === 403, 'router.php blocks .md files');
+assertTrue(rawGet('/uploads/docs/private.pdf') === 403, 'router blocks direct private document URLs');
+assertTrue(rawGet('/uploads/images/private.png') === 403, 'router blocks direct private image URLs');
 assertTrue(rawGet('/uploads/shell.php') === 403, 'router.php blocks PHP execution under /uploads/');
 
 $r = apiReq('GET', 'bootstrap');
@@ -222,11 +224,99 @@ assertTrue($r['status'] === 400, 'Nonexistent farm assignment rejected');
 $r = apiReq('PATCH', "users/$managerId", ['allowed_farm_ids' => [1, 'invalid']]);
 assertTrue($r['status'] === 400, 'Partially malformed assignment rejected');
 
+// A synthetic document is uploaded to the second farm, not the default farm.
+$fixture = $tmpBase . '/receipt.pdf';
+file_put_contents($fixture, "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n");
+$ch = curl_init($baseUrl . '/api/index.php?route=upload&farm_id=' . $farm2Id);
+curl_setopt_array($ch, [
+    CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_COOKIEFILE => $cookieFile,
+    CURLOPT_HTTPHEADER => ['X-CSRF-Token: ' . $csrfToken],
+    CURLOPT_POSTFIELDS => ['kind' => 'doc', 'file' => new CURLFile($fixture, 'application/pdf', 'receipt.pdf')],
+]);
+$uploadBody = json_decode((string)curl_exec($ch), true);
+$uploadStatus = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+curl_close($ch);
+$privatePath = (string)($uploadBody['file']['path'] ?? '');
+assertTrue($uploadStatus === 201 && $privatePath !== '', 'Private document upload succeeds');
+$downloadRoute = 'files/' . substr($privatePath, strlen('uploads/'));
+$r = apiReq('POST', "farms/$farm2Id/documents", ['title' => 'Receipt', 'file_path' => $privatePath], [], $farm2Id);
+assertTrue($r['status'] === 201, 'Owner farm can attach uploaded document');
+$r = apiReq('GET', $downloadRoute, null, [], $farm2Id);
+assertTrue($r['status'] === 200 && ($r['body']['raw'] ?? '') === file_get_contents($fixture), 'Owner farm downloads original private bytes');
+assertTrue(rawGet('/api/index.php?route=' . urlencode($downloadRoute) . '&farm_id=' . $farm2Id) === 401, 'Anonymous private download rejected');
+assertTrue(rawGet('/' . $privatePath) === 403, 'Direct upload URL rejected');
+$ch = curl_init($baseUrl . '/api/index.php?route=' . urlencode($downloadRoute) . '&farm_id=' . $farm2Id);
+curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_COOKIEFILE => $cookieFile]);
+$downloadHeaders = (string)curl_exec($ch);
+assertTrue((bool)preg_match('/^Cache-Control:.*no-store/im', $downloadHeaders), 'Private download cannot be cached');
+assertTrue((bool)preg_match('/^Content-Disposition: attachment/im', $downloadHeaders), 'Document is downloaded as an attachment');
+curl_close($ch);
+// Seed pre-upgrade metadata directly: this simulates an existing private upload.
+$legacyName = str_repeat('a', 32) . '.pdf';
+$legacyPath = 'uploads/docs/' . $legacyName;
+mkdir($uploadDir . '/docs', 0775, true);
+copy($fixture, $uploadDir . '/docs/' . $legacyName);
+if ($env['DB_DRIVER'] === 'mysql') {
+    $pdo->prepare('INSERT INTO farm_documents (farm_id, title, doc_type, file_path) VALUES (?, ?, ?, ?)')
+        ->execute([$farm2Id, 'Legacy receipt', 'Tapu', $legacyPath]);
+} else {
+    $dbFile = $storageDir . '/db.json';
+    $legacyStore = json_decode(file_get_contents($dbFile), true, 512, JSON_THROW_ON_ERROR);
+    $legacyId = ++$legacyStore['_meta']['auto_ids']['farm_documents'];
+    $legacyStore['farm_documents'][] = ['id' => $legacyId, 'farm_id' => $farm2Id, 'title' => 'Legacy receipt', 'doc_type' => 'Tapu', 'file_path' => $legacyPath];
+    file_put_contents($dbFile, json_encode($legacyStore, JSON_UNESCAPED_UNICODE), LOCK_EX);
+}
+$legacyRoute = 'files/docs/' . $legacyName;
+$r = apiReq('GET', $legacyRoute, null, [], $farm2Id);
+assertTrue($r['status'] === 200 && ($r['body']['raw'] ?? '') === file_get_contents($fixture), 'Owner retains access to a legacy linked upload');
+assertTrue(rawGet('/' . $legacyPath) === 403, 'Legacy upload cannot be fetched directly');
+// A farm logo from the old layout must remain readable only by its owner.
+$legacyLogo = 'uploads/images/' . str_repeat('b', 32) . '.png';
+mkdir($uploadDir . '/images', 0775, true);
+$png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR6kAAAAASUVORK5CYII=');
+file_put_contents($uploadDir . '/' . substr($legacyLogo, 8), $png);
+if ($env['DB_DRIVER'] === 'mysql') {
+    $pdo->prepare('UPDATE farms SET logo_url=? WHERE id=?')->execute([$legacyLogo, $farm2Id]);
+} else {
+    $dbFile = $storageDir . '/db.json';
+    $legacyStore = json_decode(file_get_contents($dbFile), true, 512, JSON_THROW_ON_ERROR);
+    foreach ($legacyStore['farms'] as &$farmRow) if ((int)$farmRow['id'] === (int)$farm2Id) $farmRow['logo_url'] = $legacyLogo;
+    unset($farmRow);
+    file_put_contents($dbFile, json_encode($legacyStore, JSON_UNESCAPED_UNICODE), LOCK_EX);
+}
+$logoRoute = 'files/' . substr($legacyLogo, 8);
+$r = apiReq('GET', $logoRoute, null, [], $farm2Id);
+assertTrue($r['status'] === 200 && ($r['body']['raw'] ?? '') === $png, 'Legacy farm logo remains readable for its owner');
+assertTrue(rawGet('/' . $legacyLogo) === 403, 'Direct legacy logo URL denied');
+// Even a path whose prefix belongs to another farm must not be followed through a symlink.
+$aliasDir = $uploadDir . '/farm-1/docs';
+mkdir($aliasDir, 0775, true);
+$aliasName = str_repeat('c', 32) . '.pdf';
+assertTrue(symlink($uploadDir . '/' . substr($privatePath, 8), $aliasDir . '/' . $aliasName), 'Create synthetic cross-farm symlink');
+assertTrue(apiReq('GET', 'files/farm-1/docs/' . $aliasName, null, [], 1)['status'] === 404, 'Symlink alias cannot read another farm upload');
+$r = apiReq('GET', 'files/../config/config.php', null, [], $farm2Id);
+assertTrue($r['status'] === 404, 'Download route rejects traversal');
+
+
 // Manager olarak giriş yap ve farm 2 erişim engelini doğrula
 apiReq('POST', 'auth/logout');
 $r = apiReq('POST', 'auth/login', ['username' => 'mgr1', 'password' => 'ManagerPass123!']);
 assertTrue($r['status'] === 200, 'Manager login succeeds');
 $csrfToken = (string)($r['body']['csrf_token'] ?? $csrfToken);
+$r = apiReq('GET', $downloadRoute, null, [], 1);
+assertTrue(in_array($r['status'], [403, 404], true), 'Other farm cannot download private document');
+$r = apiReq('POST', 'farms/1/documents', ['title' => 'Forged', 'file_path' => $privatePath], [], 1);
+assertTrue(in_array($r['status'], [403, 404], true), 'Other farm cannot attach private document by path');
+assertTrue(apiReq('GET', $logoRoute, null, [], 1)['status'] === 404, 'Other farm cannot read legacy logo');
+assertTrue(apiReq('PATCH', 'farms/1', ['logo_url' => $legacyLogo], [], 1)['status'] === 404, 'Other farm cannot claim legacy logo');
+assertTrue(apiReq('POST', 'animals', ['tag_id' => 'Forgery', 'photo' => $legacyLogo], [], 1)['status'] === 404, 'Other farm cannot claim legacy file via animal photo');
+assertTrue(apiReq('POST', 'barns', ['name' => 'Forgery', 'photo_url' => $legacyLogo], [], 1)['status'] === 404, 'Other farm cannot claim legacy file via barn photo');
+assertTrue(apiReq('POST', 'equipment', ['name' => 'Forgery', 'photo_url' => $legacyLogo], [], 1)['status'] === 404, 'Other farm cannot claim legacy file via equipment photo');
+assertTrue(apiReq('POST', 'migrate-legacy', ['legacy_data' => ['animals' => [['id'=>'forged','photo'=>$legacyLogo]]]], [], 1)['status'] === 404, 'Other farm cannot claim legacy file via import');
+assertTrue(apiReq('GET', $legacyRoute, null, [], 1)['status'] === 404, 'Other farm cannot read legacy linked uploads');
+assertTrue(apiReq('POST', 'farms/1/documents', ['title' => 'Forged legacy', 'file_path' => $legacyPath], [], 1)['status'] === 404, 'Other farm cannot claim legacy file by path');
+
+
 
 $r = apiReq('GET', 'bootstrap', null, [], $farm2Id);
 assertTrue($r['status'] === 403, 'Manager blocked from unauthorized farm_id on bootstrap (403)');

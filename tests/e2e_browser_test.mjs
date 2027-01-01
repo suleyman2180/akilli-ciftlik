@@ -42,7 +42,7 @@ const phpProc = spawn('php', ['-S', `127.0.0.1:${port}`, '-t', rootDir, path.joi
   stdio: ['ignore', 'ignore', 'ignore'],
 });
 
-const chromeBin = ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(p => fs.existsSync(p));
+const chromeBin = [process.env.CHROME_BIN, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(p => p && fs.existsSync(p));
 if (!chromeBin) {
   console.error('Google Chrome / Chromium bulunamadı.');
   phpProc.kill();
@@ -256,6 +256,25 @@ try {
   };
   const secondId = await cdp.eval(`CinarAPI.request('farms', {method:'POST', bodyObj:{name:'Ege'}}).then(r => r.item.id)`);
   await cdp.eval(`CinarAPI.request('users', {method:'POST', bodyObj:{username:'ege', full_name:'Ege Personeli', role:'worker', password:'Test-Ege-812', allowed_farm_ids:[${secondId}]}})`);
+  const privateFile = await cdp.eval(`(async () => {
+    const form = new FormData();
+    form.append('kind', 'doc');
+    form.append('file', new Blob(['Synthetic private document'], {type:'text/plain'}), 'receipt.txt');
+    const {file} = await CinarAPI.request('upload', {method:'POST', body:form, farmId:${secondId}});
+    await CinarAPI.request('farms/${secondId}/documents', {method:'POST', bodyObj:{title:'Browser receipt', file_path:file.path}, farmId:${secondId}});
+    return file.path;
+  })()`);
+  check(privateFile.startsWith('uploads/farm-' + secondId + '/'), 'Upload uses the selected farm namespace');
+  const privateChecks = await cdp.eval(`(async () => {
+    const direct = await fetch(${JSON.stringify(privateFile)});
+    const url = CinarAPI.fileUrl(${JSON.stringify(privateFile)}, ${secondId});
+    const own = await fetch(url);
+    const other = await fetch(CinarAPI.fileUrl(${JSON.stringify(privateFile)}, 1));
+    return [direct.status, own.status, await own.text(), other.status, own.headers.get('cache-control'),
+      !!(await caches.match(url))];
+  })()`);
+  check(privateChecks[0] === 403 && privateChecks[1] === 200 && privateChecks[2] === 'Synthetic private document', 'Private download is authenticated, direct URL blocked');
+  check(privateChecks[3] === 403 && privateChecks[4].includes('no-store') && !privateChecks[5], 'Private downloads stay outside the service worker cache and other farms');
   await cdp.eval('window.reloadFarmData()');
   check(await waitUntil('!!document.querySelector(".user-farms-btn")'), 'Admin can manage farm permissions');
   await cdp.send('Network.enable');

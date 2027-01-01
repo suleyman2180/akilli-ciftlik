@@ -45,7 +45,7 @@ class Database
         }
         $uploadHt = rtrim($config['upload_dir'], '/') . '/.htaccess';
         if (!is_file($uploadHt)) {
-            @file_put_contents($uploadHt, "Options -Indexes\n<FilesMatch \"\\.(?:php[0-9]?|phtml|phar|pl|py|jsp|asp|sh|cgi|html?|svg)\$\">\n    Require all denied\n</FilesMatch>\n");
+            @file_put_contents($uploadHt, "Options -Indexes\n<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n</IfModule>\n");
         }
         if (!is_dir($config['backup_dir'])) {
             mkdir($config['backup_dir'], 0775, true);

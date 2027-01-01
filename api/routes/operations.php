@@ -304,6 +304,7 @@ if ($route === 'finance' && $method === 'POST') {
         }
     }
     $docPath = !empty($b['document_path']) ? Security::sanitizeLocalOrHttpPath((string)$b['document_path'], 500) : null;
+    if ($docPath) Security::assertUploadAccess($db, $docPath, $farmId);
     $item = $db->insert('finance_transactions', [
         'farm_id' => $farmId,
         'tx_type' => $txType,
@@ -419,6 +420,8 @@ if ($route === 'equipment' && $method === 'POST') {
     if ($name === '') {
         Security::errorResponse('Ekipman adı zorunludur.');
     }
+    $photoUrl = Security::sanitizeLocalOrHttpPath((string)($b['photo_url'] ?? ''), 500);
+    Security::assertUploadAccess($db, $photoUrl, $farmId);
     $item = $db->insert('equipment', [
         'farm_id' => $farmId,
         'name' => $name,
@@ -431,7 +434,7 @@ if ($route === 'equipment' && $method === 'POST') {
         'next_maintenance_date' => ($b['next_maintenance_date'] ?? null) ?: null,
         'working_hours' => max(0, (float)($b['working_hours'] ?? 0)),
         'fuel_type' => Security::cleanString($b['fuel_type'] ?? 'Dizel', 40),
-        'photo_url' => Security::sanitizeLocalOrHttpPath((string)($b['photo_url'] ?? ''), 500),
+        'photo_url' => $photoUrl,
         'status' => Security::cleanString($b['status'] ?? 'aktif', 30),
         'notes' => Security::cleanString($b['notes'] ?? '', 500),
     ]);
@@ -547,6 +550,7 @@ if (preg_match('#^equipment/(\d+)$#', $route, $m)) {
         }
         if (isset($upd['photo_url'])) {
             $upd['photo_url'] = Security::sanitizeLocalOrHttpPath((string)$upd['photo_url'], 500);
+            Security::assertUploadAccess($db, $upd['photo_url'], $farmId);
         }
         foreach (['purchase_date', 'next_maintenance_date'] as $df) {
             if (array_key_exists($df, $upd) && $upd[$df] === '') {

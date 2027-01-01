@@ -196,6 +196,11 @@ if (preg_match('#^notifications/(\d+)/read$#', $route, $m) && $method === 'POST'
     Security::jsonResponse(['ok' => true]);
 }
 
+// --- ÖZEL DOSYA ERİŞİMİ ---
+if (str_starts_with($route, 'files/') && $method === 'GET') {
+    Security::serveUpload($db, $config, 'uploads/' . substr($route, strlen('files/')), $farmId);
+}
+
 // --- DOSYA YÜKLEME ---
 if ($route === 'upload' && $method === 'POST') {
     Auth::requireRole($currentUser, ['admin', 'manager', 'worker']);
@@ -203,7 +208,7 @@ if ($route === 'upload' && $method === 'POST') {
         Security::errorResponse('Yüklenecek dosya seçilmedi.');
     }
     $kind = ($_POST['kind'] ?? 'image') === 'doc' ? 'doc' : 'image';
-    $info = Security::handleUpload($_FILES['file'], $config, $kind);
+    $info = Security::handleUpload($_FILES['file'], $config, $kind, $farmId);
     Security::jsonResponse(['ok' => true, 'file' => $info], 201);
 }
 
@@ -282,6 +287,9 @@ if ($route === 'migrate-legacy' && $method === 'POST') {
     $legacy = $b['legacy_data'] ?? null;
     if (!is_array($legacy)) {
         Security::errorResponse('Geçersiz legacy veri paketi.');
+    }
+    foreach (($legacy['animals'] ?? []) as $animal) {
+        Security::assertUploadAccess($db, (string)($animal['photo'] ?? ''), $farmId);
     }
     if ($db->getDriver() === 'json') {
         $db->mutateJsonStore(fn(&$store) => $db->seedFromLegacyArray($store, $legacy, $farmId));

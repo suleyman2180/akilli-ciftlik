@@ -26,6 +26,12 @@ Bu devirde yalnızca belge değişti. Bulgular seçili dosyaların statik incele
 
 ---
 
+## 1 Ocak 2027 — özel dosya erişimi
+- Yeni yüklemeler işletme kimliğiyle ayrıldı; doğrudan uploads/ erişimi kapatıldı. Auth denetimli indirme, eski kayıt referansları, farklı işletmenin sahiplenme teşebbüsleri ve sembolik bağlantı reddi sınandı.
+- Eski yerel belge, fotoğraf ve logo bağlantıları API üzerinden açılır. Global marka logosu için herkese görünmesi amaçlanan public assets dosyası kullanın; özel işletme yüklemeleri herkese açılmaz.
+- PHP 8.4.29 ile JSON API: 113/113 başarılı; PHP ve JS sözdizimi temiz. Yerel SQL ve Chromium işletim sistemi socket kısıtına takıldı. İki ayrı CI işi gerçek tarayıcı ve boş MariaDB üzerinde çalıştırılacak; sonuçlar henüz doğrulanmadı. Apache/cPanel ve gerçek kullanıcı verisi sınanmadı.
+- Sonraki adım: CI sonuçlarını incele, kalan çevrimdışı kuyruk ve SQL/JSON legacy aktarımı testlerini tamamla.
+
 ## Önceki devir notu ve tarihçe
 
 # OVA Akıllı Çiftlik 3.0 | Devir notu

@@ -294,6 +294,11 @@ window.CinarAPI = (() => {
     getUserId() { return owner; },
     getFarmId() { return activeFarmId; },
     request,
+    fileUrl(path, farmId = activeFarmId) {
+      if (typeof path !== 'string' || !path.startsWith('uploads/')) return path;
+      return 'api/index.php?route=' + encodeURIComponent('files/' + path.slice(8)) +
+        '&farm_id=' + encodeURIComponent(farmId);
+    },
     cacheSet,
     cacheGet,
     queueList,

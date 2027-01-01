@@ -81,7 +81,7 @@ window.CinarModules = (() => {
       if (logo) {
         el.innerHTML = '';
         const img = document.createElement('img');
-        img.src = logo;
+        img.src = api.fileUrl(logo);
         img.alt = name;
         img.style.cssText = 'width:100%;height:100%;object-fit:contain;border-radius:8px;background:#fff;padding:2px';
         img.onerror = () => { el.textContent = name.charAt(0).toUpperCase(); };
@@ -133,7 +133,7 @@ window.CinarModules = (() => {
         customTop.innerHTML = `
           <div class="panel">
             <div class="panel-head" style="align-items:center;gap:14px">
-              ${activeFarm.logo_url ? `<img src="${esc(activeFarm.logo_url)}" alt="${esc(activeFarm.name)}" style="height:56px;max-width:160px;object-fit:contain;border-radius:8px;background:#fff;padding:4px;border:1px solid var(--border)">` : ''}
+              ${activeFarm.logo_url ? `<img src="${esc(api.fileUrl(activeFarm.logo_url, activeFarm.id))}" alt="${esc(activeFarm.name)}" style="height:56px;max-width:160px;object-fit:contain;border-radius:8px;background:#fff;padding:4px;border:1px solid var(--border)">` : ''}
               <div style="flex:1">
                 <span class="section-kicker">AKTİF İŞLETME (VERİ İZOLASYONU AKTİF)</span>
                 <h3>${esc(activeFarm.name)}</h3>
@@ -147,12 +147,12 @@ window.CinarModules = (() => {
             <div class="grid-2" style="margin-top:14px">
               <div>
                 <h4 style="margin:0 0 8px">Belgeler (${docs.length})</h4>
-                ${docs.length ? docs.map(d => `<div class="kv-item" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center"><div><strong>${esc(d.title)}</strong> <small>(${esc(d.doc_type)})</small></div><a href="${esc(d.file_path)}" target="_blank" class="text-link">Aç</a></div>`).join('') : '<small style="color:var(--muted)">Henüz tapu veya ruhsat belgesi eklenmedi.</small>'}
+                ${docs.length ? docs.map(d => `<div class="kv-item" style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center"><div><strong>${esc(d.title)}</strong> <small>(${esc(d.doc_type)})</small></div><a href="${esc(api.fileUrl(d.file_path, d.farm_id || activeFarm.id))}" target="_blank" class="text-link">Aç</a></div>`).join('') : '<small style="color:var(--muted)">Henüz tapu veya ruhsat belgesi eklenmedi.</small>'}
               </div>
               <div>
                 <h4 style="margin:0 0 8px">İşletme Fotoğraf Galerisi (${photos.length})</h4>
                 <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px">
-                  ${photos.length ? photos.map(p => `<figure style="margin:0;border:1px solid var(--border);border-radius:8px;overflow:hidden"><img src="${esc(p.file_path)}" alt="${esc(p.caption || '')}" style="width:100%;height:78px;object-fit:cover;display:block"><figcaption style="font-size:11px;padding:4px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.caption || '')}</figcaption></figure>`).join('') : '<small style="color:var(--muted)">Galeri boş.</small>'}
+                  ${photos.length ? photos.map(p => `<figure style="margin:0;border:1px solid var(--border);border-radius:8px;overflow:hidden"><img src="${esc(api.fileUrl(p.file_path, p.farm_id || activeFarm.id))}" alt="${esc(p.caption || '')}" style="width:100%;height:78px;object-fit:cover;display:block"><figcaption style="font-size:11px;padding:4px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.caption || '')}</figcaption></figure>`).join('') : '<small style="color:var(--muted)">Galeri boş.</small>'}
                 </div>
               </div>
             </div>
@@ -169,7 +169,7 @@ window.CinarModules = (() => {
       document.getElementById('moduleContent').innerHTML = renderTable({
         caption: 'İşletmeler listesi',
         columns: [
-          { label: 'İşletme Adı', render: r => `<div style="display:flex;align-items:center;gap:8px">${r.logo_url ? `<img src="${esc(r.logo_url)}" alt="" style="height:26px;width:26px;object-fit:contain;border-radius:4px;background:#fff">` : ''}<strong>${esc(r.name)}</strong>${Number(r.id) === Number(state.active_farm_id) ? ' <span class="badge badge-green">Aktif</span>' : ''}</div>` },
+          { label: 'İşletme Adı', render: r => `<div style="display:flex;align-items:center;gap:8px">${r.logo_url ? `<img src="${esc(api.fileUrl(r.logo_url, r.id))}" alt="" style="height:26px;width:26px;object-fit:contain;border-radius:4px;background:#fff">` : ''}<strong>${esc(r.name)}</strong>${Number(r.id) === Number(state.active_farm_id) ? ' <span class="badge badge-green">Aktif</span>' : ''}</div>` },
           { label: 'İl / İlçe', render: r => esc([r.city, r.district].filter(Boolean).join(' / ') || '—') },
           { label: 'Telefon', key: 'phone' },
           { label: 'Konum (GPS)', render: r => r.latitude ? `${r.latitude}, ${r.longitude}` : '—' },
@@ -518,7 +518,7 @@ window.CinarModules = (() => {
             box.innerHTML = `<div class="animal-cards-grid">${filtered.map(r => `
               <article class="animal-visual-card">
                 <div class="avc-media">
-                  ${r.photo ? `<img src="${esc(r.photo)}" alt="${esc(r.name)}">` : window.CinarVisuals.renderAnimalPortraitSvg(r.type, r.sex)}
+                  ${r.photo ? `<img src="${esc(api.fileUrl(r.photo, r.farm_id))}" alt="${esc(r.name)}">` : window.CinarVisuals.renderAnimalPortraitSvg(r.type, r.sex)}
                 </div>
                 <div class="avc-head">
                   <strong>${esc(r.name || 'İsimsiz hayvan')}</strong>
@@ -542,7 +542,7 @@ window.CinarModules = (() => {
             caption: 'Hayvanlar listesi',
             columns: [
               { label: 'Küpe / ID', render: r => `<strong>${esc(r.tag_id || r.id)}</strong>` },
-              { label: 'Adı', render: r => `${r.photo ? `<img class="table-animal-photo" src="${esc(r.photo)}" alt="">` : ''}<strong>${esc(r.name || 'İsimsiz hayvan')}</strong>` },
+              { label: 'Adı', render: r => `${r.photo ? `<img class="table-animal-photo" src="${esc(api.fileUrl(r.photo, r.farm_id))}" alt="">` : ''}<strong>${esc(r.name || 'İsimsiz hayvan')}</strong>` },
               { label: 'Tür / Irk', render: r => `${esc(r.type)} · ${esc(r.breed || '—')}` },
               { label: 'Cinsiyet / Yaş', render: r => `${esc(r.sex)} · ${esc(r.age || '—')}` },
               { label: 'Ahır / Bölme', render: r => esc([r.barn_name, r.compartment_name].filter(Boolean).join(' / ') || '—') },
@@ -840,7 +840,7 @@ window.CinarModules = (() => {
           { label: 'Kategori', render: r => `<strong>${esc(r.category)}</strong>` },
           { label: 'Tutar', render: r => `<strong>${money(r.amount)}</strong>` },
           { label: 'Tarih', key: 'tx_date' },
-          { label: 'Ödeme / Açıklama', render: r => `${esc(r.payment_method || 'Nakit')} · ${esc(r.description || '—')}${r.document_path ? ` <a href="${esc(r.document_path)}" target="_blank" class="text-link">[Fiş]</a>` : ''}` },
+          { label: 'Ödeme / Açıklama', render: r => `${esc(r.payment_method || 'Nakit')} · ${esc(r.description || '—')}${r.document_path ? ` <a href="${esc(api.fileUrl(r.document_path, r.farm_id))}" target="_blank" class="text-link">[Fiş]</a>` : ''}` },
           { label: 'İşlem', render: r => `<div class="row-actions">${!Number(r.is_reversal) ? `<button type="button" class="btn-xs" onclick="window._cinarReverseFinance(${r.id})">Düzeltme Fişi</button>` : ''}<button type="button" class="btn-xs danger" onclick="window._cinarDelete('finance',${r.id})">Sil</button></div>` }
         ],
         rows
@@ -876,7 +876,7 @@ window.CinarModules = (() => {
           box.innerHTML = renderTable({
             caption: 'Araç ve ekipmanlar',
             columns: [
-              { label: 'Ekipman Adı', render: r => `<div style="display:flex;align-items:center;gap:8px">${r.photo_url ? `<img src="${esc(r.photo_url)}" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:6px">` : ''}<div><strong>${esc(r.name)}</strong><br><small>${esc(r.brand_model || '')}${r.plate_or_serial ? ' · ' + esc(r.plate_or_serial) : ''}</small></div></div>` },
+              { label: 'Ekipman Adı', render: r => `<div style="display:flex;align-items:center;gap:8px">${r.photo_url ? `<img src="${esc(api.fileUrl(r.photo_url, r.farm_id))}" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:6px">` : ''}<div><strong>${esc(r.name)}</strong><br><small>${esc(r.brand_model || '')}${r.plate_or_serial ? ' · ' + esc(r.plate_or_serial) : ''}</small></div></div>` },
               { label: 'Tarla / Konum', render: r => esc(fieldMap[Number(r.assigned_field_id)] || 'Genel') },
               { label: 'Çalışma Saati & Yakıt', render: r => `<b>${Number(r.working_hours || 0)} sa</b><br><small>${esc(r.fuel_type || 'Dizel')}</small>` },
               { label: 'Sonraki Bakım', render: r => esc(r.next_maintenance_date || '—') },
@@ -1611,7 +1611,7 @@ window.CinarModules = (() => {
         <h4 style="margin-top:14px">Arazideki Hayvanlar (${assignedAnimals.length}) &amp; Ekipmanlar (${assignedEq.length})</h4>
         <div style="font-size:12px;margin-bottom:10px">${assignedAnimals.map(a => `<span class="badge badge-green">${esc(a.name)}</span>`).join(' ')} ${assignedEq.map(e => `<span class="badge badge-orange">${esc(e.name)}</span>`).join(' ')}</div>
         <h4 style="margin-top:14px">Fotoğraflar (${photos.length})</h4>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">${photos.map(p => `<img src="${esc(p)}" alt="" style="width:96px;height:70px;object-fit:cover;border-radius:6px">`).join('') || '<small style="color:var(--muted)">Fotoğraf yok.</small>'}</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">${photos.map(p => `<img src="${esc(api.fileUrl(p, f.farm_id))}" alt="" style="width:96px;height:70px;object-fit:cover;border-radius:6px">`).join('') || '<small style="color:var(--muted)">Fotoğraf yok.</small>'}</div>
       `,
       onMount: (drawer) => {
         const sBtn = drawer.querySelector('#addFieldSoilBtn');
@@ -1658,7 +1658,7 @@ window.CinarModules = (() => {
         ${renderField({ name: 'purchase_price', label: 'Satın Alma Fiyatı (₺)', type: 'number', value: existing?.purchase_price || '' })}
         ${existing ? '' : renderField({ name: 'initial_weight', label: 'Başlangıç Ağırlığı (kg)', type: 'number', placeholder: 'Örn: 420' })}
       </div>
-      <div class="field"><label>Hayvan Fotoğrafı</label><input id="animalPhoto" type="file" accept="image/*"><div id="photoPreview" class="photo-preview ${selectedPhoto ? '' : 'hidden'}">${selectedPhoto ? `<img src="${esc(selectedPhoto)}" alt="">` : ''}</div></div>
+      <div class="field"><label>Hayvan Fotoğrafı</label><input id="animalPhoto" type="file" accept="image/*"><div id="photoPreview" class="photo-preview ${selectedPhoto ? '' : 'hidden'}">${selectedPhoto ? `<img src="${esc(api.fileUrl(selectedPhoto, existing?.farm_id))}" alt="">` : ''}</div></div>
       <div class="ai-name-row"><button type="button" class="btn-ai" id="suggestAnimalName">AI ile isim öner</button><small>Fotoğraf ve hayvan bilgilerini kullanarak sunucu AI servisi üzerinden isim önerir.</small></div>`,
       onMount: (form) => {
         const photoInput = form.querySelector('#animalPhoto');
@@ -1746,7 +1746,7 @@ window.CinarModules = (() => {
           ${milkRecs.length ? milkRecs.map(mr => `<div class="kv-item" style="margin-bottom:6px"><strong>${mr.liters} L (${esc(mr.shift)})</strong><small>${esc(mr.record_date)} · Kalite: ${esc(mr.quality_grade || 'A')}</small></div>`).join('') : '<p style="color:var(--muted)">Bu hayvana bağlı süt sağım kaydı yok.</p>'}
         </div>
         <div role="tabpanel" aria-labelledby="tab-pho" hidden="until-found">
-          ${a.photo ? `<img src="${esc(a.photo)}" alt="${esc(a.name)}" style="max-width:100%;border-radius:12px">` : '<p style="color:var(--muted)">Kayıtlı fotoğraf yok.</p>'}
+          ${a.photo ? `<img src="${esc(api.fileUrl(a.photo, a.farm_id))}" alt="${esc(a.name)}" style="max-width:100%;border-radius:12px">` : '<p style="color:var(--muted)">Kayıtlı fotoğraf yok.</p>'}
         </div>
         <div role="tabpanel" aria-labelledby="tab-hea" hidden="until-found">
           ${(d.health_records || []).length ? d.health_records.map(h => `<div class="kv-item" style="margin-bottom:8px"><strong>${esc(h.title)} (${esc(h.record_type)})</strong><small>${esc(h.record_date)} · ${esc(h.veterinarian || '')}</small></div>`).join('') : '<p style="color:var(--muted)">Sağlık kaydı yok.</p>'}

@@ -12,11 +12,11 @@ OVA 3.0, PHP API ve çevrimdışı istemci kullanıyor. Varsayılan kayıt ortam
 
 ## Öncelikli işler ve kabul ölçütleri
 
-- [ ] **P1 — Belge erişimini sınırla** Önceki raporda doğrudan sunulan dosyaları `uploads/.htaccess` ve API düzeyinde kontrol et. Özel dosyaları yetki denetimli indirmeye taşı. Sahibi dosyayı alabilmeli, diğer işletme ve oturumsuz istemci içeriği görememeli.
+- [x] **P1 — Belge erişimini sınırla** Önceki raporda doğrudan sunulan dosyaları `uploads/.htaccess` ve API düzeyinde kontrol et. Özel dosyaları yetki denetimli indirmeye taşı. Sahibi dosyayı alabilmeli, diğer işletme ve oturumsuz istemci içeriği görememeli.
 
-- [ ] **P2 — Eski kuyruğu kurtar** Sahip bilgisi eksik IndexedDB satırlarını ayrı listele. Kullanıcı onaylamadan gönderme. Aynı işlem iki kez iletildiğinde tek kayıt oluşmalı, iptal edilen satır korunmalı.
+- [x] **P2 — Eski kuyruğu kurtar** Sahip bilgisi eksik IndexedDB satırlarını ayrı listele. Kullanıcı onaylamadan gönderme. Aynı işlem iki kez iletildiğinde tek kayıt oluşmalı, iptal edilen satır korunmalı.
 
-- [ ] **P3 — Depolama eşitliğini ölç** Aynı örnek localStorage aktarımını JSON ve SQL üzerinde karşılaştır. İşletme, ilişki ve toplamlar eşleşmeli. Ardından tarih aralığı seçimi ve AI kaynak bağlantılarını ayrı kullanıcı senaryolarıyla ele al.
+- [x] **P3 — Depolama eşitliğini ölç** Aynı örnek localStorage aktarımını JSON ve SQL üzerinde karşılaştır. İşletme, ilişki ve toplamlar eşleşmeli. Ardından tarih aralığı seçimi ve AI kaynak bağlantılarını ayrı kullanıcı senaryolarıyla ele al.
 
 ## Doğrulama ve teslim
 
@@ -26,11 +26,14 @@ Bu devirde yalnızca belge değişti. Bulgular seçili dosyaların statik incele
 
 ---
 
-## 1 Ocak 2027 — özel dosya erişimi
-- Yeni yüklemeler işletme kimliğiyle ayrıldı; doğrudan uploads/ erişimi kapatıldı. Auth denetimli indirme, eski kayıt referansları, farklı işletmenin sahiplenme teşebbüsleri ve sembolik bağlantı reddi sınandı.
-- Eski yerel belge, fotoğraf ve logo bağlantıları API üzerinden açılır. Global marka logosu için herkese görünmesi amaçlanan public assets dosyası kullanın; özel işletme yüklemeleri herkese açılmaz.
-- PHP 8.4.29 ile JSON API: 113/113 başarılı; PHP ve JS sözdizimi temiz. Yerel SQL ve Chromium işletim sistemi socket kısıtına takıldı. İki ayrı CI işi gerçek tarayıcı ve boş MariaDB üzerinde çalıştırılacak; sonuçlar henüz doğrulanmadı. Apache/cPanel ve gerçek kullanıcı verisi sınanmadı.
-- Sonraki adım: CI sonuçlarını incele, kalan çevrimdışı kuyruk ve SQL/JSON legacy aktarımı testlerini tamamla.
+## 1 Ocak 2027 — doğrulanan gelişmeler (incelemeye hazır)
+
+- **P1:** İşletmeye özel yükleme dizinleri, yetki denetimli indirme ve no-store; doğrudan uploads/ URL'leri kapalı. Eski belge, galeri, fiş, arazi, hayvan, ahır, ekipman ve logo referansları mevcut işletmeyle sınırlı. Sembolik bağlantı üzerinden başka işletmenin dosyasını okuma ve sahiplenme reddedilir. Genel marka logosu için public assets kullanın.
+- **P2:** Sahibi olmayan IndexedDB kayıtları, yalnızca çevrimiçi doğrulanmış yönetici için ayrı listelenir. İşletme ve mevcut tekrar önleme anahtarı doğrulanan destekli kayıtlar tekil onayla kurtarılır; ayrı Gönder onayı olmadan gönderilmez. İptal edilen, anahtarsız veya belirsiz işlemler saklanır, otomatik aktarılmaz. Gerçek yerel API'de ilk yanıtı kaybolmuş stok hareketi 500→450, tekrar sonrası yine 450 ve tek hareket; aynı gövde, işletme, anahtar korundu. SW güncelleme önbelleği eksik dosya durumunda aktive olmaz.
+- **P3:** Eski localStorage paketi iki sürücüde aynı işlemle altı kayıt türünü aktarır. Doğru ahır/depo/işletme ilişkileri, tutarlar, aynı paket için tekrar önleme ve hatalı pakette atomik ret. Tarayıcıya açık işletme onayı eklendi; iptalde kaynak veri saklanır.
+- Finans özel tarih aralığı, uç günler dahil önceki eşit dönem karşılaştırması ve seçilen dönem grafiği. 390px emüle edilmiş dokunmatik Chromium'da kart sıralama, genişlik düğmesi, kaydetme ve görünüm doğrulandı. AI bağlamındaki örnek kayıtlar için işletmeye bağlı salt okunur detay bağlantıları; bunlar modelin tekil atıfları değil, verilen bağlamın örnekleridir.
+- **Kanıt:** [741e1e5](https://github.com/suleyman2180/akilli-ciftlik/commit/741e1e5fbfe9660b8627dbe71375050660b9a9a7) üzerinde [CI 53083754822](https://github.com/suleyman2180/akilli-ciftlik/actions/runs/53083754822) iki iş de başarılı: 140 JSON API, 139 MariaDB API, 7 Node birim testi, 71 gerçek Chrome E2E kontrolü, PHP ve JS sözdizimi. CI PHP 8.3.6, MariaDB 11.8.10; ek yerel PHP 8.4.29 JSON 140/140. İlk yerel SQL ve Chrome çalıştırmaları işletim sistemi socket kısıtına takıldı, bağımsız CI ortamında başarıyla tamamlandı.
+- **Kalan:** Ana dal birleştirilmedi. Gerçek Apache/cPanel, MySQL 8, fiziksel dokunmatik cihaz ve canlı AI/harita sağlayıcıları test edilmedi. Anahtarsız eski kuyruk satırları sahibinin manuel değerlendirmesini gerektirir; eski bir isteğin daha önce işlenip işlenmediğini tahmin ederek yeni anahtar oluşturmayın. Üretim öncesinde yedeği, upload dizininin doğrudan HTTP erişimini ve gerçek kullanıcı yetkilerini kontrol edin. Testlerde yalnız sentetik veri kullanıldı.
 
 ## Önceki devir notu ve tarihçe
 

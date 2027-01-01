@@ -212,7 +212,7 @@ try {
   check(await cdp.eval('document.querySelector("#netBalance").textContent.includes("100") && !document.querySelector("#netBalance").textContent.includes("999")'), 'Custom range includes boundaries and excludes later income');
   await cdp.eval('document.querySelector("[data-period=custom]").click(); document.querySelector("#cancelModal").click()');
   check(await cdp.eval('localStorage.getItem("ovaDashboardPeriod")==="custom"'),'Cancelling custom dialog preserves chosen period');
-  await cdp.eval('document.querySelector("[data-period=90d]").click()');
+  await cdp.eval(`document.querySelector('[data-period="90d"]').click()`);
   // Dashboard özelleştirme modalı & kalıcılık
   await cdp.eval(`document.getElementById('customizeDashboardBtn').click()`);
   await new Promise(r => setTimeout(r, 150));

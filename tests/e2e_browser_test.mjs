@@ -409,6 +409,37 @@ try {
     window.fetch=window.originalSourceFetch;`);
   check(await cdp.eval('document.querySelector("#detailDrawer").classList.contains("hidden")'), 'Other-farm AI source cannot open a record');
 
+  // Simulate exactly one lost acknowledgement *after* the real local API
+  // commits a deduction. The retry must use the original body, farm and key.
+  const lostStock = await cdp.eval(`CinarAPI.request('stock',{method:'POST',bodyObj:{name:'Lost ack stock',amount:500,unit:'kg'},farmId:${sourceFarm}}).then(r=>r.item.id)`);
+  const lost = await cdp.eval(`(async()=>{
+    const original = window.fetch.bind(window), requests=[];
+    let drop = true;
+    window.fetch=async(url,opts)=>{
+      if(String(url).includes('stock-movements')&&opts?.method==='POST'){
+        requests.push({url:String(url),body:opts.body});
+        const res=await original(url,opts);
+        if(drop){drop=false; if(!res.ok) throw new Error('Expected committed deduction'); await res.text(); throw new TypeError('Synthetic lost acknowledgement');}
+        return res;
+      }
+      return original(url,opts);
+    };
+    try {
+      const outcome=await CinarAPI.request('stock-movements',{method:'POST',farmId:${sourceFarm},bodyObj:{stock_item_id:${lostStock},movement_type:'cikis',quantity:50}});
+      const before=await CinarAPI.request('stock',{farmId:${sourceFarm}});
+      const rows=await CinarAPI.queueList();
+      const entry=rows.find(r=>r.route==='stock-movements'&&r.body.stock_item_id===${lostStock});
+      if(!entry) throw new Error('Expected recoverable lost acknowledgement');
+      await CinarAPI.syncQueue(null,entry.id);
+      const after=await CinarAPI.request('stock',{farmId:${sourceFarm}});
+      return {queued:outcome.queued, before:Number(before.items.find(r=>r.id==${lostStock}).amount),
+        after:Number(after.items.find(r=>r.id==${lostStock}).amount), deductionCount:after.movements.filter(r=>r.stock_item_id==${lostStock}&&r.movement_type==='cikis').length,
+        same:requests.length===2&&requests[0].url===requests[1].url&&requests[0].body===requests[1].body&&!!JSON.parse(requests[0].body).idempotency_key};
+    } finally {window.fetch=original;}
+  })()`);
+  check(lost.queued && lost.before===450 && lost.after===450, 'Lost acknowledgement after committed deduction replays without a second debit');
+  check(lost.same && lost.deductionCount===1, 'Lost acknowledgement replay reuses identical farm, body and operation key');
+
   check(pageErrors.length === 0, `Zero uncaught browser runtime errors (found: ${pageErrors.length})`);
   cdp.close();
 } finally {
